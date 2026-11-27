@@ -1,0 +1,414 @@
+# MEMORY: everything about the project, in one place
+
+Hand-over file for the team. It records what the project is, what has been built and found, how the code works,
+what went wrong along the way, and what to do next. Written 2026-11-27 by Mohid Ali (repo owner) for the teammates
+who continue the work. If this file and another document disagree, the code, `config.py` and the reports in
+`results/` win; tell Mohid so this file can be corrected.
+
+Read in this order: section 1 (what and why), section 5 (findings), section 10 (what is next). The rest is reference.
+
+---
+
+## 1. The project in brief
+
+**Seeing Through the Clutter: Disentangling Distractors in Vision-Language Models.** Course: Advanced Topics in
+Machine Learning (ATML), Group 16: Zoya Khan, Zehra Talat, Maryam Zafar, Mohid Ali.
+
+**Hypothesis, in two halves**
+
+1. When a VQA image mixes the things the question is about with clutter (squiggles, look-alikes, text, other lines),
+   a vision-language model (VLM) gets worse. **Shown** by Study 3 (section 4).
+2. It gets worse because the model's image representation **entangles** clutter information with the
+   task-relevant information, and **disentangling** it (removing the clutter part) should bring accuracy back.
+   Part 1 of the next phase **shows the entanglement** (done, section 5). Part 2 **removes it with a sparse
+   autoencoder** (SAE) (not started, section 10).
+
+**Research questions**
+
+- RQ1 effect: how much does each clutter type lower accuracy?
+- RQ2 entanglement: does clutter leak into the representation of targets whose pixels did not change, and does that
+  leak cause errors?
+- RQ3 disentanglement: can an SAE separate task-relevant features from clutter features so that switching off the
+  clutter features improves accuracy? Success for RQ3 = accuracy clearly **higher than before** the fix (gap closed
+  above 0). It does not have to reach the clean level (Mohid's explicit choice).
+
+**The key design trick.** Every dataset draws each **scene** in several **versions** that differ only in the
+distractors. The targets are pixel-identical across a scene's versions, so the correct answer is identical and any
+accuracy drop is caused by the distractors. The validator also enforces that outside the distractor areas the
+cluttered image is byte-identical to the clean one. That byte-identity is what makes the Part 1 "leak test" possible:
+a square of the picture whose pixels did not change should get an identical internal representation unless clutter
+leaked into it.
+
+## 2. Status at a glance (2026-11-27)
+
+| Piece | State |
+|---|---|
+| 4 datasets (12,500 images) | built, validated, on Hugging Face (private org `atml-shapes-vqa`) |
+| Study 3 (accuracy drops, behaviour) | done by teammates; reports in `results/` |
+| Proposal (block diagram + project description) | done; 5-page and 2-page PDFs in the repo root |
+| Part 1 (show the entanglement) | **done**: Qwen3-VL-4B (main), Qwen3-VL-8B and Gemma 4 E4B (replications) |
+| Part 1 report | done: `Is the Clutter Tangled In - Part 1 Report (Group 16).pdf` (8 pages, Qwen results) |
+| Gemma 4 E4B replication | done by Zoya (code in this repo since 2026-11-27, results in `results/gemma4e4b_objects_full_results.md.pdf`) |
+| Part 2 (SAE, RQ3) | **not started**; sketch revised in section 10, needs a written and approved plan before code |
+
+## 3. Datasets
+
+All: 500 scenes, 512 x 512 PNG, seed 42, split **by scene** 350 / 75 / 75 (train / validation / test), so every
+version of a scene lands in the same split. 12,500 images in total. Hub pages:
+`https://huggingface.co/datasets/<repo>`. All repos are private; load them as a member of the org.
+
+| Dataset | Generator (`scripts/`) | Local folder (`data/`, not in git) | `image_id` prefix | HF repo (org `atml-shapes-vqa`) |
+|---|---|---|---|---|
+| Shapes-VQA v1.0 (4 versions, 2,000 images) | `generate_dataset.py` | `shapes_vqa_dataset/` | `scene_` | `shapes-vqa-distractors` |
+| Shapes-VQA Hard v1.2 (10 versions, 5,000) | `generate_hard_dataset.py` | `shapes_vqa_hard/` | `hard_` | `shapes-vqa-hard` |
+| Objects-VQA v1.0 (5 versions, 2,500) | `generate_objects_dataset.py` | `objects_vqa/` | `obj_` | `objects-vqa` |
+| Lines-VQA v1.0 (6 versions, 3,000) | `generate_lines_dataset.py` | `lines_vqa/` | `line_` | `lines-vqa` |
+
+- **Shapes-VQA:** count circle / triangle / square / star (outlines). Versions `clean`, `squiggles`, `blobs`,
+  `lookalikes` (a gap in the outline, or one wavy side). 2, 4 or 6 distractors; versions 1-3 put their distractors in
+  the same spots, sizes and colours, so they differ only in how much the clutter resembles a target.
+- **Shapes-VQA Hard:** count the four shapes **of one colour** named in the question (`target_color` column).
+  Versions `clean`, `wrong_color`, `lookalikes`, `text_traps` (e.g. `star: 4`, always false), `everything` (exact union
+  of the previous three: 6/9/12 traps), `squiggles_2/_4/_8/_16` (scribbles with 2-16 curves, v1.1), `other_shapes`
+  (heart, moon, cross, lightning bolt, v1.2). The four squiggle versions and `other_shapes` share spots, sizes and
+  colours.
+- **Objects-VQA:** count apple / cat / dog / car (Noto emoji). Versions `clean`, `random_objects` (tree, key, guitar,
+  ...), `lookalikes` (tomato/peach/cherries, tiger/lion/hamster, wolf/fox/bear, bus/truck/tractor), `text_traps`
+  (`cat: 4`, `3 dogs`), `everything` (union). Versions do **not** share distractor spots. **Scene 201** (answer apple
+  1, cat 2, dog 2, car 1) is the example used in the block diagram and the reports.
+- **Lines-VQA:** "follow the line": 4 dots A-D, 8 numbered boxes, the answer is a box (`box: 5`). Versions `clean`,
+  `crossings_0/_2/_4/_8` (other lines cross the target that many times), `crossings_4_colored`. `rank_kept` marks
+  images where "straight across" is the right answer (~70%). The models do not trace lines (they guess "straight
+  across"), so Lines cannot test entanglement.
+
+**Metadata schema.** Every generator writes `images/<prefix>_<scene:04d>_<version>.png`, `metadata.csv` (one row per
+image: `image_id, file_name, scene_id, version, difficulty, split, question, answer, count_<class>..., count_total,
+num_distractors, objects`) and `dataset_info.json`. `objects` is a JSON list of every object (`role`
+target/distractor, `shape`, `subtype`, `center`, `radius`, `bbox`, ...). `difficulty` is the version's index.
+
+**Scoring.** `scripts/vqa_scoring.py` (copy on the Hub too): exact match = every count right. Dataset auto-detected
+from the id prefix. Sanity check: write the `answer` column back as predictions, every version must score 100%.
+
+**Rules that must hold if anyone touches the datasets**
+
+- Published data must not silently change. Each scene uses its own RNG, `default_rng([seed, scene_id, tag])` (tag 2 =
+  hard, 3 = objects, 4 = lines). Never add, remove or reorder random draws in an existing stream; new content gets a
+  new stream drawn after everything else.
+- Study 3 and Part 1 are tied to the current images (the Part 1 code even pins the md5/sha256 of metadata and image
+  bytes in `config.py`). Changing existing versions would invalidate both. Add new versions only on new streams.
+- Labels must stay unambiguous to a human: a distractor is never a member of a target class, count claims in text
+  traps are always false, wrong-colour shapes are never the target colour.
+- `python scripts/validate_dataset.py --data data/<folder>` is the test suite for the data and must print
+  `ALL CHECKS PASSED`.
+
+## 4. Study 3: the accuracy-drop results (teammates; reports in `results/`)
+
+Plan: `docs/ATML_Study3_Methodology_Predictions.pdf` (hypotheses H1-H8 and a floor rule, written before any run).
+Code: github.com/zoyakhan51/clutter-vlm. Setup: Qwen3-VL-4B-Instruct (revision `ebb281ec`), 16-bit, greedy, Kaggle T4,
+all 12,500 images. The plan started with the 2B model, but 2B scored 15% on clean Shapes, so the floor rule moved
+everything to 4B. Each reply is prefilled with the first word of the answer format (`circle:`, `apple:`, `box:`).
+
+**Qwen3-VL-4B exact-match accuracy (%)**
+
+- Shapes: clean 45.0, squiggles 28.8, lookalikes 3.4, blobs 2.8
+- Shapes Hard: clean 42.2, squiggles_2 36.4, _4 31.6, _16 30.4, text_traps 28.0, _8 26.0, other_shapes 17.4,
+  wrong_color 8.4, lookalikes 3.2, everything 0.4
+- Objects: clean 97.2, random_objects 90.0, text_traps 57.0, lookalikes 31.2, everything 12.6
+- Lines: clean 91.8, crossings_4_colored 48.4, crossings_0 39.2, _2 38.0, _8 37.0, _4 36.2
+
+**Verdicts (Qwen-4B).** H1 names and looks both matter. H2 "busy clutter" wins (-2.4 pts per doubling of curves). H3
+every clutter hurts (all 21 drops > 0). H4 look-alikes over-count most (Shapes only). H5 broken shapes counted as
+whole ~50%. H6 text copying supported, harm mixed. H7 opposite of prediction: the model guesses "straight across"
+instead of tracing. H8 colour helps (+12.2 pts).
+
+**Other models.** Study 3b (InternVL3.5-4B, Molmo2-4B, same images): clean to lookalikes is InternVL 66 to 0.2 / 65 to
+0.2 / 71 to 3 and Molmo 97 to 9 / 98 to 4 / 99 to 19 (Shapes / Hard / Objects). Gemma 4 E4B clean: 80.6 / 81.2 / 87.6 /
+98.6 (Shapes / Hard / Objects / Lines). Qwen3-VL-8B is weaker on clean than 4B on Shapes and Hard (36.0 / 24.0).
+
+**Consequence.** The behavioural half of the hypothesis holds strongly. Qwen-4B's clean Shapes accuracy (42-45%) is a
+floor problem for anything that measures answers, so **Objects-VQA is the main testbed** (97% clean for Qwen-4B).
+
+## 5. Part 1: showing the entanglement (done)
+
+### 5.1 Idea
+
+Qwen3-VL cuts each 512 x 512 picture into 256 squares (16 x 16 grid, 32 x 32 px each) and writes a vector ("notes",
+hidden state) per square at every layer. A square whose pixels are identical in the clean and cluttered version of a
+scene would have identical notes without a leak; any change is leaked clutter (the operational definition of
+entanglement). The vision encoder uses full attention in all blocks, so *some* leak is guaranteed. What counts is
+whether the leak carries clutter information (probe) and whether it causes errors (swap).
+
+**Definitions.** Square = one LLM image token = 32 x 32 px; token k = row k // 16, col k % 16. Untouched (U) = all
+pixels byte-identical to the clean picture. Object (O) = untouched and overlapping a target bbox. Background (G) =
+the other untouched squares. Clutter (K) = any pixel differs. Hand-over = the vision part's output going into the
+language model (for Qwen: merger output plus three DeepStack sets).
+
+### 5.2 Tests
+
+1. **Leak**: 1 - cosine between clean and cluttered notes of each untouched square, at every layer.
+2. **Probe 1**: can a linear probe tell clean from cluttered notes of the same object (5-fold CV grouped by scene)?
+   Must be exactly 50% at the patch embedding. Background notes as control. **Probe 2** names the clutter version from
+   the *change* in the notes.
+3. **Link**: logistic regression of a right answer on the hand-over leak of object squares, with version, clutter
+   squares and number of targets held fixed, clustered by scene.
+4. **Swap** (activation patching): answer each cluttered image again with the image-token notes **frozen at every LLM
+   layer** to the clean or cluttered picture's values by part. Runs: A (all cluttered, must equal the plain cluttered
+   answer), B (untouched squares clean), C (clutter squares clean), D (all clean, must equal the plain clean answer),
+   B_obj, B_bg (only object or only background squares clean), B_noise (untouched moved as far as the leak but in a
+   random direction), B_hand / C_hand (hand-over only, the LLM recomputes), cut_L (untouched clean at layer L only; a
+   sweep over L). Measures: exact match and teacher-forced log-probability of the correct answer.
+
+**Decision rules, fixed on 2026-11-08 before any data and never changed.** 95% ranges, 10,000 bootstrap resamples
+over scenes. Primary test (Qwen-4B, Objects, four cluttered versions pooled): *there* = probe 1 on object notes at
+the hand-over above 50%; *matters* = accuracy B - A above 0.
+
+**Built-in checks** (every one must hold before reading any result): grid [1,32,32]; one-pixel map test; PNG untouched
+== processor untouched; patch-embedding leak exactly 0; two clean copies identical at every layer; probe 1 = 50% at
+the patch embedding; A == plain cluttered and D == plain clean (answers and logits); accuracies match Study 3; no
+NaN/inf; parse rate; greedy path == gold agrees with the scorer. Health reports: `analysis/checks/`.
+
+### 5.3 Results (all numbers from `analysis/stats/` and the two PDFs)
+
+| | Qwen3-VL-4B (main) | Qwen3-VL-8B | Gemma 4 E4B |
+|---|---|---|---|
+| probe 1, object notes at hand-over | 99.2% [99.0, 99.4] | 97.9% | 97.1% [96.8, 97.4] |
+| B - A pooled (pts) | 28.6 [26.2, 30.9] | 27.5 [25.4, 29.6] | 20.3 [17.7, 22.8] |
+| (B - A)/(D - A) | 57.5% [53.5, 61.5] | 67.9% | 51.5% [46.3, 56.5] |
+| B_obj - A (pts) | 2.4 | 0.4 | -1.9 |
+| B_bg - A (pts) | 21.0 | 21.1 | 18.1 |
+| link coefficient (log odds per SD of leak) | -0.46 [-0.67, -0.25] | -0.57 [-0.87, -0.27] | -0.45 [-0.65, -0.26] |
+
+Both primary rules are met on all three models (*there* yes, *matters* yes, replicated). The 4B and 8B numbers come
+from `analysis/stats/`; the Gemma numbers come from `results/gemma4e4b_objects_full_results.md.pdf`.
+
+**Headline.** Clutter changes what the model stores in image squares whose pixels did not change, and restoring those
+squares recovers 50-70% of the lost accuracy. **But the recovery comes from plain background squares, not from the
+object squares** (B_obj is about 0, B_bg is almost all of B). So the honest wording is "clutter corrupts what the model
+stores in the background tokens", not "clutter leaks into the object notes". This holds on all 3 models.
+
+Further findings (Qwen-4B unless said):
+
+- Per version, Objects 4B (B - A / C - A / D - A, pts): random_objects 8.2 / -3.4 / 7.4, lookalikes 52.4 / 1.8 / 66.2,
+  text_traps 17.6 / 12.2 / 40.6, everything 36.2 / 10.0 / 84.8. Shapes B - A 30.6, Hard 15.4 (B_obj about 0 and B_bg
+  about B on all three datasets).
+- Gemma per version (B - A / C - A / D - A): random_objects 0.2 / -10.0 / 3.8, lookalikes 20.4 / -9.4 / 32.8,
+  text_traps 22.6 / 27.4 / 45.0, everything 38.0 / 7.0 / 76.2. **For Gemma's text traps, restoring the clutter squares
+  alone (C) helps more than restoring the untouched ones (B)**: the text harm sits in the text pixels themselves, as
+  well as in the leak. Restoring only clutter squares of look-alikes makes things worse (C - A = -9.4).
+- **The harmful leak is written inside the language model, not at the hand-over.** For Qwen-4B on Objects, B_hand (clean
+  notes only at the hand-over, the LLM recomputes) is about 0 (log-prob gain -0.13), except text_traps (+12.8 pts).
+  The cut_L sweep (clean untouched notes at one LLM layer only, log-prob gain) peaks at LLM layers 16-20:
+  L = 2/4/6/8/10/12/16/20/24/28 gives -0.50/-0.09/-0.24/-0.32/-0.17/0.26/3.09/2.50/0.84/0.56. Early layers 2-10 are
+  slightly negative.
+- **Leak is largest next to clutter.** Hand-over leak of Qwen-4B object squares (x1000) by distance to the nearest
+  clutter square (1/2/3/4-5/6+ squares): 546/318/222/180/142. Gemma: 492/215/126/93/63 (falls faster).
+- **The leak is linked to errors.** Odds ratio of a right answer per SD of leak: 0.63 [0.51, 0.78] (4B), 0.57 [0.42,
+  0.76] (8B), 0.64 (Gemma). For Gemma on text traps and everything, wrong answers had clearly more leak than right ones
+  (27.0 vs 18.6 and 50.4 vs 36.6 mean x1000).
+- **Probe 2** (which clutter version, from the change) reaches 99.7% at the hand-over for Qwen-4B (chance 25%), 98.8%
+  for Gemma.
+- **The probe is near ceiling everywhere** (background notes 99.9%), so "there" is an easy bar. Do not oversell it; the
+  swap result is the strong evidence.
+- Random objects barely hurt Gemma (A 87.2 vs clean 91.0), so there is little to recover there.
+- B_noise (moving the untouched notes the same distance in a random direction) gives only +4.7 pts on Qwen-4B, so the
+  direction of the leak matters, not just its size.
+
+### 5.4 Caveats to carry forward
+
+- The 8B and Gemma runs used the **short** swap row set (A, B, C, D, B_obj, B_bg): no B_hand, no cut_L, no B_noise. The
+  4B swap on Shapes and Hard also lacks B_hand and cut_L (only Objects has the full row set). Gemma has no layer sweep,
+  so nothing is known about *where* inside Gemma the harmful leak is written.
+- **Gemma reads a different picture.** Gemma wants 768 px, so the code enlarges the PNG by exactly 1.5x by repeating
+  pixels (every 32 px square becomes a 48 px block; Gemma's own resizing would blur across squares and make untouched
+  squares look touched). Its accuracies therefore differ from Gemma's Study 3 numbers (clean 91.0 vs 87.6, random 87.2
+  vs 80.2, lookalikes 58.2 vs 58.8, text_traps 46.0 vs 43.0, everything 14.8 vs 15.8). Gemma has 3 x 3 patches of 16
+  px per square (Qwen 2 x 2), 42 LLM layers (Qwen-4B 36), and no DeepStack, so its hand-over is just the projected
+  squares (`embed_vision`) and the `leak_deep` arrays are empty. Gemma's swap also freezes its extra per-layer input
+  (`per_layer_input`), which Gemma builds from each token's starting notes and which would otherwise carry the
+  cluttered picture back in past the swap.
+- Probe 1 and the notes were saved at a fixed set of LLM layers only: 3, 6, 8, 12, 18, 24, 30, 36 (Qwen). Layer 16
+  (the best sweep layer) was not saved as notes; only the swap sweep covers it.
+- One of the hard-set effect tables printed a divide-by-zero warning: the (B - A)/(D - A) range is nan when D - A = 0
+  in some resamples. Harmless. The same ratio for Gemma random_objects is meaningless (clean gap only 3.8 pts).
+- The Gemma PDF is an export of Zoya's analysis notebook; it has no raw `.csv` copy in `analysis/stats/`.
+
+## 6. Part 1 code (this repo)
+
+Package `tangle` in `src/tangle/`, CPU tests in `tests/`, the Kaggle launcher in `kaggle/kernel/`. Install with
+`pip install -e .`. Everything model-specific is pinned in `config.py` (the single source of truth: pinned model
+revisions, dataset hashes, swap rows, layers, run order).
+
+| File | Purpose |
+|---|---|
+| `config.py` | pinned models (`qwen4b`, `qwen8b`, `gemma4e4b`), dataset hashes and prefills, `SWAP` row definitions, layers, run order |
+| `paths.py` | paths with `TANGLE_DATA/RESULTS/MODELS/ANALYSIS` env overrides |
+| `data.py` | scenes, masks (untouched / object / background / clutter), patch-to-square map |
+| `model.py` | loads the model; builds the inputs exactly like Study 3 (image before the question, `enable_thinking=False`, prefill appended, float16, greedy, 64 new tokens) |
+| `hooks.py` | `Recorder` (saves notes) and `Surgery` (freezes notes per layer) |
+| `notes.py`, `swap.py` | the GPU workers: one chunk file per 20 scenes, skip existing chunks, stop at the deadline |
+| `fetch.py` | datasets from the HF zips (checked against the pinned md5/sha256), models by pinned revision |
+| `run_all.py`, `main.py` | Kaggle orchestrator (one subprocess per step, one worker per GPU) and entry point |
+| `analysis/` | `checks` (run health report), `effects` (swap test + primary rule), `probe`, `leak`, `link`, `common` |
+
+Run the analyses on a downloaded results folder: `python -m tangle.analysis.checks <results>`, and
+`python -m tangle.analysis.effects|probe|leak|link <results> --model qwen4b --dataset objects`. Outputs go to
+`analysis/stats/` (tables as `.md` and `.csv`) and `analysis/figures/` (PNG).
+
+**Local tests:** `python -X utf8 -m pytest -p no:warnings` in a venv with CPU torch 2.11 and transformers 5.22.1. They
+use the real processor files and a tiny random Qwen3-VL / Gemma 4. A normal laptop cannot load the real models.
+
+**Hard-won lessons**
+
+- Batch position changes floating-point rounding. On CPU, two identical pictures in one batch differ by ~1e-7. So the
+  notes pass runs **one picture per pass**; cut_L rows copy the cluttered row's notes exactly before layer L; the A/D
+  logit checks use a tolerance. On the Kaggle T4 the GPU turned out exact (differences 0.0).
+- In transformers 5 a fresh model builds its language part in the config dtype (bfloat16); `model.load` therefore
+  asserts every weight has the requested dtype (float16).
+- A model split over two GPUs (8B, Gemma) needs every recorded note moved to the first GPU (`Recorder` does it).
+- Swap answers are scored with `scripts/vqa_scoring.py`, so `scripts/` must be on `PYTHONPATH` (pytest config and the
+  Kaggle `run.py` set it).
+
+## 7. Running on Kaggle
+
+- GPU quota: 30 GPU hours per week per account (T4 x2), resets Saturday 00:00 UTC. Check with `kaggle quota`.
+- Measured cost: full Qwen-4B run 9.94 GPU h; full Qwen-8B (main swap rows) about 6 h; Gemma needs a similar order
+  (the Gemma README section warns it can pass the 12 h limit and shows how to resume).
+- `kaggle/kernel/run.py` clones the repo at a pinned `COMMIT`, asserts `HEAD == COMMIT`, installs
+  `transformers==5.22.1`, writes `environment.json` and runs a `MODE`: `probe` (2 scenes), `smoke` (10 scenes),
+  `full4b`, `full8b`, and (Zoya's addition) `probegemma`, `smokegemma`, `fullgemma`. A notebook can also set `TANGLE_MODE`,
+  `TANGLE_COMMIT`, `TANGLE_REPO` and `TANGLE_RESUME` as environment variables (see the Gemma section of `README.md`).
+- Secrets: `HF_TOKEN` (read access to the datasets). The repo is public, so no GitHub token is needed.
+- **Secrets only reach versions started in the browser editor** (Save Version, then Save & Run All). Versions started
+  with `kaggle kernels push` fail on `get_secret` (HTTP 400); the push only uploads code.
+- A partial run resumes when its results folder is attached as a private dataset (`tangle-partial`).
+- Every run goes through the health check (`analysis.checks`) before any number is read. `runs/` (raw Kaggle output) is
+  never committed and never edited; `analysis/checks/` keeps the health reports.
+- Mohid's own kernel is `infernalfishy/clutter-entanglement`; Zoya runs her own notebook against her fork.
+
+## 8. Repository map
+
+- `scripts/`: all dataset Python (they import each other by module name, keep them in one folder).
+- `data/`: the 4 built datasets (gitignored; Hugging Face is the reference). Rebuild with `scripts/generate_*.py`.
+- `docs/`: `ATML_Study3_Methodology_Predictions.pdf` and `guides/` (one teammate guide per dataset).
+- `results/`: result reports from teammates: Study 3, Study 3b, the 8B trial, Study 3 on Qwen-8B and Gemma 4, and the
+  Gemma 4 entanglement replication (`gemma4e4b_objects_full_results.md.pdf`).
+- `assets/`: Noto emoji font and licence (Objects generator needs it) and `preview.png`.
+- `src/tangle/`, `tests/`, `kaggle/kernel/`: Part 1 code.
+- `analysis/checks/`, `analysis/stats/`, `analysis/figures/`: Part 1 outputs.
+- Repo root: the two proposal PDFs, the Part 1 report PDF, `README.md`, this file, `requirements.txt`, `pyproject.toml`.
+- Not in git: `data/`, `runs/` (raw Kaggle outputs, including the saved notes), `cache/`.
+
+## 9. Working agreements
+
+- **Code style** (Mohid wants simple, human-looking code): no spaces after commas or after colons in dict literals
+  (`f(a,b)`, `{"a":1}`); named colours in plots; no `try`/`except`; one summary print per step; functions only when
+  reused; all imports at the top, one per line. Comments sparse and lowercase, `-ing` form for actions, no
+  dashes/commas/slashes, no full stop at the end. Every function gets a short plain docstring under the same rules.
+  Commit messages short and plain. (Zoya's Gemma commit follows this except for one `try`/`except` in
+  `kaggle/kernel/run.py` around the optional GitHub secret.)
+- **Every built-in check must pass before any result is read**, and the decision rules never change after data. Mohid:
+  "I can't afford mistakes."
+- **The repo is public** (since 2026-11-09). Anything committed is public at once: no tokens, no private data. The
+  Hugging Face datasets stay private. Never commit `runs/`, `data/` or `cache/`.
+- Ask Mohid before outward-facing actions (uploading to Hugging Face, changing published data).
+- Explanations in chat: short, plain words. Reports and documents for the professor: normal academic language, the
+  standard terms of the field, each defined once, one finding per section, figure titles that state the takeaway.
+- The proposal PDFs, the Part 1 report and the diagrams were designed as visual pages and exported to PDF; Mohid holds
+  the editable design files and the plain-language explainer pages ("Is the Clutter Tangled In?", "Untangling the
+  Clutter"). Ask him to share them from the page's Share menu.
+
+## 10. What is next
+
+### 10.1 Part 2: untangle with a sparse autoencoder (RQ3). Not started.
+
+Write a plan and get it approved (by Mohid and the team) before any code, the same way Part 1 was done. Part 1 changed
+three things from the original sketch, so revise before planning:
+
+1. **Target the background tokens too.** The original sketch only looked for clutter features on clutter squares. Part
+   1 shows the harm sits in the notes of untouched background squares (B_bg recovers almost all of B on all 3 models).
+2. **Hook the SAE around LLM layer 16 to 20 (Qwen-4B), not layers 6-8.** The cut_L sweep peaks at 16 (3.09) and 20
+   (2.50) and is slightly negative at layers 2-10. Layer 16 notes were not saved in Part 1 (saved: 3, 6, 8, 12, 18, 24,
+   30, 36), so the activations for SAE training have to be recorded again.
+3. **Treat text traps separately.** Qwen-4B shows a hand-over effect only for text traps (B_hand +12.8 pts), and
+   Gemma's text-trap harm is larger when the clutter squares themselves are restored (C - A 27.4 vs B - A 22.6), so a
+   feature set aimed only at untouched squares will not be enough there.
+
+Original sketch (still the starting point): train our own TopK SAE (~16k features, 8x hidden size or more) on train-split
+image-token activations (~8,750 images x 256 tokens, ~2.2M vectors); label tokens target / clutter / background from the
+`objects` bboxes and the pixel masks; pick features that fire on clutter (or on leaked background) but not on targets,
+**using the train split only**; ablate by subtracting their contribution, `h' = h - sum_{i in C} f_i(h) d_i`, which
+keeps the SAE's reconstruction error so the SAE itself does not hurt accuracy. Evaluate on the **test split** (75 scenes):
+gap closed = (after - cluttered) / (clean - cluttered); success = clearly above 0. Sweep the number of features k.
+Controls: random features of the same count, ablation on clean images (must not drop), activation patching (swap B) as
+the upper bound. Use Qwen3-VL-4B on **Objects-VQA** as the testbed (97% clean).
+
+Predictions from the sketch: text traps recover most (distinct text features); look-alikes are hardest (they share
+features with the targets, and removing the "defect" features could make a look-alike look more like a target); random
+objects have little to recover; Hard's `wrong_color` depends on the question, so one fixed feature set cannot handle it.
+
+Open design questions to settle in the plan: which activations to record (all 256 tokens at layer 16 or 20 for all five
+Objects versions, plus Shapes and Hard?); one SAE over all datasets or one per dataset; how to define the clutter
+feature set when clutter leaks into background tokens (label by the diff between clean and cluttered activations of the
+same square, which the matched scenes make possible); whether to repeat on Gemma 4 E4B, which would first need a layer
+sweep (cut_L rows are implemented for Qwen; Gemma ran only the short swap rows).
+
+### 10.2 Smaller open items
+
+- Run Part 1 extras if wanted: the Gemma layer sweep (cut_L, B_hand) and Gemma on Shapes / Hard (code exists, not run).
+- Update the "Is the Clutter Tangled In?" explainer page (still the pre-results plan) or point it to the Part 1 report.
+- Fold the Gemma replication into the Part 1 report (the 8-page report only covers the two Qwen models) once someone
+  has time; the numbers are in section 5.3.
+- Final deliverables (course report, presentation): ask Mohid for the course deadlines and format; they are not
+  recorded here.
+- The Part 1 report PDF and the proposal PDFs carry the teammates' student IDs and are public in this repo (Mohid's
+  decision, 2026-11-09).
+
+## 11. Timeline
+
+- **Before 2026-11-04:** exploratory work on research gaps, and Studies 1 and 2 (before this repo; Study 3 reuses their model).
+- **2026-11-04:** Shapes-VQA, Shapes-VQA Hard v1.0 and Objects-VQA built and uploaded; Hard v1.1 added `squiggles_2..16`
+  (a teammate asked for squiggle complexity).
+- **2026-11-05:** Lines-VQA built; Hard v1.2 added `other_shapes` after reviewing the Study 3 plan (for H1.3).
+- **2026-11-06/07:** Study 3 runs by the teammates; repo reorganised into `scripts/ data/ docs/ results/`; Study 3
+  results reviewed; the next phase was split into Part 1 (entanglement) and Part 2 (SAE); block diagram and 5-page
+  project description made and exported.
+- **2026-11-08:** 2-page project description (the course wanted 2 pages); the repo became a git repo; Part 1 plan approved,
+  code built, CPU tests pass; Kaggle probe run (2 scenes, passed every check, GPU exact) and smoke run (10 scenes per
+  dataset, 8B notes crashed on the two-GPU split and was fixed in `d7ce899`).
+- **2026-11-09:** full Qwen-4B run (9.94 GPU h) and full Qwen-8B run (~6 h) done; every check holds; analysis done
+  (entanglement shown, via background tokens, replicated); Part 1 report made and exported; the repo made public; Zoya
+  added Gemma 4 E4B (commits `76e26a3`, `a824c75` in her fork) and ran the Objects replication.
+- **2026-11-24:** Zoya's Gemma results exported as `gemma4e4b_objects_full_results.md.pdf`.
+- **2026-11-27:** Gemma code (fast-forwarded from Zoya's fork), the Part 1 statistics, figures, health reports, report PDF
+  and the Gemma results committed; this file written.
+
+Commit history of the repo (oldest first): `fbc26a1` datasets, study reports and the study code; `a48b607` probe run
+pinned; `235b679` health report tool; `9f8933b` smoke run pinned; `d7ce899` two-GPU fix and 8B swap rows;
+`bdb8be5` full 4B run pinned; `c5be1c6` full 8B run pinned; `76e26a3` and `a824c75` Gemma 4 support (Zoya);
+`4d67d20` statistics, figures and health reports; `26bc7f4` Part 1 report and Gemma results.
+
+## 12. Model facts (from the Hub configs and the code)
+
+- **Qwen3-VL-4B-Instruct** (main): vision encoder 24 blocks, hidden 1024, patch 16, spatial merge 2 x 2,
+  `out_hidden_size` 2560; DeepStack takes features from vision layers 5, 11, 17 and adds them to the image tokens in the
+  first LLM layers; LLM 36 layers, hidden 2560. A 512 x 512 image gives `image_grid_thw` = [1, 32, 32], 1,024 patches,
+  **256 image tokens**, each a 32 x 32 px square. Revision `ebb281ec70b05090aa6165b016eac8ec08e71b17`.
+- **Qwen3-VL-8B-Instruct:** revision `0c351dd01ed87e9c1b53cbc748cba10e6187ff3b`, split over both T4s.
+- **Gemma 4 E4B-it:** `google/gemma-4-E4B-it`, revision `4ecc2ba63bcac23ba4a767fc87025b1450f84c9c`, 42 LLM layers,
+  split over both T4s, 768 px input, 3 x 3 patches per square, no DeepStack (details in section 5.4).
+- If the image comes before the question in the prompt, image-token states are question-independent under causal
+  attention. Study 3's prompt order is image first, and Part 1 keeps it.
+- Vision patch p sits at 16 px cell (2*(t//16)+(p%4)//2, 2*(t%16)+(p%4)%2) with t = p // 4 (Qwen;
+  `data.patch_cells`, tested against the processor).
+
+## 13. Glossary
+
+- **Scene / version:** one layout of targets; the same layout drawn with different clutter.
+- **Entanglement:** clutter information present in the representation of image regions that contain no clutter.
+- **Notes / hidden state / activation:** the vector the model holds for one image square at one layer.
+- **Leak:** 1 - cosine similarity between the clean and cluttered notes of an untouched square.
+- **Hand-over (interface):** the point where the vision part's output enters the language model.
+- **Activation patching (swap):** replacing some notes of one run with those of another run and re-measuring the answer.
+- **Gap closed:** (accuracy after fix - cluttered accuracy) / (clean accuracy - cluttered accuracy).
+- **SAE:** sparse autoencoder; learns a large dictionary of sparsely active features from hidden states.
+- **Exact match:** every count in the answer is right.

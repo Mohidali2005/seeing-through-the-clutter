@@ -1,5 +1,8 @@
 # Shapes-VQA Distractors
 
+> **New to the project? Start with [MEMORY.md](MEMORY.md):** the full context (goal, datasets, results so far, code map,
+> history and what to do next). This README documents the datasets and the code in detail.
+
 A synthetic VQA dataset for our ATML project. It tests whether extra visual clutter
 (squiggles, blobs, look-alike shapes) makes a vision-language model worse at counting
 and categorising named shapes.
@@ -325,6 +328,12 @@ ATML-Dataset/
 Does clutter leak into the model's notes about the real objects, and does that leak cause wrong answers?
 The code is in `src/tangle/`. It runs Qwen3-VL-4B (and Qwen3-VL-8B as a check) on Kaggle with the same prompt and
 settings as Study 3, and keeps the notes of every image square at every layer.
+
+Result (all three models, Objects-VQA): yes, clutter changes the stored notes of image squares whose pixels did not
+change, and restoring those squares recovers 50-70% of the lost accuracy (Qwen-4B 57.5%, Qwen-8B 67.9%, Gemma 4 E4B
+51.5%). The recovery comes from background squares, not object squares. See the report
+`Is the Clutter Tangled In - Part 1 Report (Group 16).pdf`, the numbers in `analysis/stats/`, the run checks in
+`analysis/checks/` and the Gemma report `results/gemma4e4b_objects_full_results.md.pdf`.
 
 | part | what it does |
 |---|---|

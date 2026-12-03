@@ -339,6 +339,15 @@ Code: package `untangle` in `part2/src/untangle/`, which imports the shared part
 runs use the Part 1 kernel (same pinned environment) with the launcher in `part2/kaggle/`; each GPU stage runs as a
 2-scene probe first, then in full.
 
+**Stage 1 done (2026-12-04, Kaggle version 12, 2.0 GPU h, every check passes; `part2/analysis/stats/ceiling_qwen4b_objects.md`).**
+Clean notes given at layer 16 only to all 256 image tokens (`cut16_all`) reach 96.9% against A 47.5% and D 97.2%:
+99.3% of the gap, every version back to the clean level (text traps included). Untouched squares only (`cut16_U`)
+give 35.8% of the gap; layer 20 all tokens 62.0%, untouched only 28.0%. So a perfect per-token edit at layer 16 can
+close the whole gap, and at one layer most of it comes from the clutter squares themselves. Gate G1 passes on
+validation (+50.0 [44.7, 55.3] points). The run reproduces Part 1: plain answers equal on 100% (clean) and 99.55%
+(cluttered) of images, `cut16_U` log-prob gain 3.090 nats as in Part 1. Stage 2 (activations, cheap editors, gate G2)
+is written and tested and runs next.
+
 ### 10.2 Smaller open items
 
 - Run Part 1 extras if wanted: the Gemma layer sweep (cut_L, B_hand) and Gemma on Shapes / Hard (code exists, not run).
@@ -371,6 +380,7 @@ runs use the Part 1 kernel (same pinned environment) with the launcher in `part2
 - **2026-12-01:** Maryam's Part 2 plan reviewed against the Part 1 code and raw swap rows; v2 written with six fixes.
 - **2026-12-03:** v2 approved by the team; the `part2/` folder, the frozen rules and the cross-fit folds committed.
   The course deadline is more than a month away (the exact date is still not recorded).
+- **2026-12-04:** Part 2 stage 1 (ceiling run) done on Kaggle; gate G1 passes.
 
 Commit history of the repo (oldest first): `fbc26a1` datasets, study reports and the study code; `a48b607` probe run
 pinned; `235b679` health report tool; `9f8933b` smoke run pinned; `d7ce899` two-GPU fix and 8B swap rows;

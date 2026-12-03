@@ -17,11 +17,16 @@ CODE = Path("/tmp/code")
 RESULTS = Path("/kaggle/working/results")
 MODELS = Path("/tmp/tangle_models")
 DATA = Path("/tmp/tangle_data")
+# the activations are too large to download so they stay in the session
+ACTS = Path("/tmp/untangle_acts")
 # a results folder of an earlier run attached as a dataset makes this run continue from it
 RESUME = Path("/kaggle/input/untangle-partial/results")
 MODES = {
     "ceilingprobe":{"scenes":"2","chunk":"1","stages":["ceiling"]},
     "ceiling":{"scenes":"0","chunk":"20","stages":["ceiling"]},
+    # four scenes so the probe has training scenes and one validation scene
+    "editorsprobe":{"scenes":"4","chunk":"1","stages":["acts","fit","evaluate"]},
+    "editors":{"scenes":"0","chunk":"20","stages":["acts","fit","evaluate"]},
 }
 
 
@@ -58,6 +63,6 @@ if RESUME.exists():
 mode = MODES[MODE]
 env = dict(os.environ,
     PYTHONPATH=f"{CODE/'src'}:{CODE/'scripts'}:{CODE/'part2'/'src'}",
-    TANGLE_RESULTS=str(RESULTS),TANGLE_MODELS=str(MODELS),TANGLE_DATA=str(DATA),
+    TANGLE_RESULTS=str(RESULTS),TANGLE_MODELS=str(MODELS),TANGLE_DATA=str(DATA),UNTANGLE_ACTS=str(ACTS),
     TANGLE_SCENES=mode["scenes"],TANGLE_CHUNK=mode["chunk"],HF_TOKEN=hf_token)
 subprocess.run([sys.executable,"-m","untangle.run_all","--stages",*mode["stages"]],env=env,check=True)

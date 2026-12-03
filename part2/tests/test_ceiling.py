@@ -63,7 +63,7 @@ def test_ceiling_workers_resume_and_analysis(tiny,tmp_path):
     results = tmp_path/"results"
     env = dict(os.environ,PYTHONPATH=os.pathsep.join([str(ROOT/"src"),str(ROOT/"scripts"),str(ROOT/"part2"/"src")]),
                TANGLE_MODELS=str(models),TANGLE_RESULTS=str(results),UNTANGLE_ANALYSIS=str(tmp_path/"analysis"),
-               TANGLE_DTYPE="float32",TANGLE_DEVICE_MAP="cpu",TANGLE_SCENES="6",TANGLE_CHUNK="3",UNTANGLE_LAYERS="2,4")
+               TANGLE_DTYPE="float32",TANGLE_DEVICE_MAP="cpu",TANGLE_SCENES="6",TANGLE_CHUNK="3",UNTANGLE_LAYER="2",UNTANGLE_ALT_LAYER="4")
     for worker in ["0","1"]:
         run("untangle.ceiling",env,"objects","--worker",worker,"--workers","2")
     folder = results/"ceiling"/"qwen4b"/"objects"

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from tangle import config as part1
 from tangle.analysis.common import load_swap
@@ -12,6 +13,7 @@ from untangle.paths import ANALYSIS
 parser = argparse.ArgumentParser(description="health report of one downloaded part 2 run")
 parser.add_argument("results",type=Path,help="the results folder of a downloaded run")
 parser.add_argument("--part1",type=Path,default=None,help="the results folder of the part 1 full run to compare with")
+parser.add_argument("--ceiling",type=Path,default=None,help="the results folder of the part 2 ceiling run to compare the oracle with")
 parser.add_argument("--name",default=None,help="name of the report file")
 args = parser.parse_args()
 
@@ -71,6 +73,64 @@ for folder in sorted((args.results/"ceiling").glob("*/*")):
             lines.append(f"- cut{layer}_U log p gain over A {ours:.3f} nats against part 1's cut_{layer} {theirs:.3f} (largest per image difference {largest:.4f})")
             verdicts += [(f"cut{layer}_U gain within 0.05 nats of part 1",abs(ours-theirs)<=0.05)]
         lines.append("")
+
+for folder in sorted((args.results/"acts_check").glob("*/*")):
+    files = sorted(folder.glob("chunk_*.npz"))
+    parts = [dict(np.load(f)) for f in files]
+    dup = max(float(p["dup_diff"].max()) for p in parts)
+    nonfinite = sum(int(p["nonfinite"].sum()) for p in parts)
+    scenes = sum(len(p["scene_id"]) for p in parts)
+    lines += [f"## Activations {folder.parent.name} {folder.name}: {scenes} scenes in {len(files)} chunk files",
+              f"- largest difference between two passes of the same clean picture (must be 0): {dup}",
+              f"- non finite values at the edit layers (must be 0): {nonfinite}"]
+    verdicts += [("two passes of the same clean picture are identical",dup==0),("no non finite activations",nonfinite==0)]
+    if args.part1 is not None:
+        ids = np.concatenate([p["check_image_id"] for p in parts])
+        ours_clean = np.concatenate([p["bg_clean"] for p in parts])
+        ours_clut = np.concatenate([p["bg_clut"] for p in parts])
+        old = np.load(args.part1/"notes"/folder.parent.name/folder.name/"chunk_000.npz")
+        at = list(old["llm_layers"]).index(config.CHECK_LAYER)
+        where = {str(i):n for n,i in enumerate(old["image_id"])}
+        pick = [where[str(i)] for i in ids]
+        gap = max(float(np.abs(ours_clean.astype(np.float32)-old["bg_llm_clean"][pick,at].astype(np.float32)).max()),
+                  float(np.abs(ours_clut.astype(np.float32)-old["bg_llm_clut"][pick,at].astype(np.float32)).max()))
+        lines.append(f"- background means at layer {config.CHECK_LAYER} against part 1's notes, {len(ids)} cluttered pictures: largest difference {gap} (must be 0)")
+        verdicts += [(f"layer {config.CHECK_LAYER} means equal part 1's notes",gap==0 and len(ids)>0)]
+    lines.append("")
+
+for fit in sorted((args.results/"editors").glob("*/*/layer*/summary.json")):
+    summary = json.loads(fit.read_text(encoding="utf-8"))
+    lines += [f"## Editors fitted at layer {summary['layer']} on {summary['train_scenes']} training scenes ({summary['train_pairs']:,} pairs)"]
+    for family,chosen in summary["chosen"].items():
+        lines.append(f"- {family}: {chosen['setting']}, validation leak loss {chosen['val_leak_loss']:.4f}, mean edit on clean tokens {chosen['clean_edit']:.4g} ({'quiet' if chosen['quiet'] else 'not quiet: no setting was quiet so the quietest was taken'})")
+    lines.append("")
+
+for folder in sorted((args.results/"eval").glob("*/*/*")):
+    table = load_swap(folder)
+    nothing = table[table["condition"]=="nothing"]
+    answers = table.pivot_table(index="image_id",columns="condition",values="answer",aggfunc="first")
+    plain = answers["clean"].where(answers.index.str.endswith("_clean"),answers.get("cluttered"))
+    gap = nothing["check_diff"].max()
+    same = (answers["nothing"]==plain).mean()
+    parsed = table["parsed"].mean()
+    offline = pd.to_numeric(table["offline_gap"],errors="coerce")
+    inputs = pd.to_numeric(table["input_gap"],errors="coerce")
+    lines += [f"## Evaluation {folder.name} on {folder.parent.parent.name} {folder.parent.name}: {table['image_id'].nunique()} pictures",
+              f"- largest logit gap of the nothing row against its plain row (must be 0): {gap}",
+              f"- nothing answers equal the plain answers: {same:.2%}",
+              f"- parsed answers: {parsed:.2%}",
+              f"- offline edit against the edit inside the model, {int(offline.notna().sum())} rows: largest relative difference {offline.max():.2e} (must be below 1e-2)",
+              f"- recorded notes against the notes inside the batch: largest relative difference {inputs.max():.2e}"]
+    verdicts += [("nothing removed equals the plain row",gap==0 and same==1),("every answer parsed",parsed==1),
+                 ("offline edit equals the edit inside the model",offline.notna().any() and offline.max()<1e-2)]
+    if args.ceiling is not None and "oracle" in answers:
+        ceiling = load_swap(args.ceiling/"ceiling"/folder.parent.parent.name/folder.parent.name)
+        top = ceiling[ceiling["condition"]==f"cut{config.LAYER}_all"].set_index("image_id")["answer"]
+        oracle = answers["oracle"].dropna()
+        agree = (oracle==top.loc[oracle.index]).mean()
+        lines.append(f"- oracle answers equal the ceiling run's cut{config.LAYER}_all answers: {agree:.2%} of {len(oracle)} pictures")
+        verdicts += [("oracle matches the ceiling row on at least 99% of pictures",agree>=0.99)]
+    lines.append("")
 
 lines += ["## Verdict",""]+[f"- {'PASS' if ok else 'FAIL'}: {what}" for what,ok in verdicts]
 lines += ["",f"**{'All checks pass.' if all(ok for _,ok in verdicts) else 'At least one check failed: read no result.'}**",""]

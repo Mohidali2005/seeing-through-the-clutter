@@ -12,11 +12,18 @@ from tangle import records
 from tangle.paths import MODELS
 from tangle.paths import RESULTS
 from untangle import config
+from untangle.paths import ACTS_CHECK
 from untangle.paths import CEILING
+from untangle.paths import EDITORS
+from untangle.paths import EVAL
 
-# every gpu stage of part 2 with the worker that runs it and the files its workers leave
+# every gpu stage of part 2 with the worker that runs it and the files it leaves
+# a single stage runs as one process and is done when its file exists
 STAGES = {
     "ceiling":{"module":"untangle.ceiling","folder":CEILING,"pattern":"chunk_*.csv"},
+    "acts":{"module":"untangle.acts","folder":ACTS_CHECK,"pattern":"chunk_*.npz"},
+    "fit":{"module":"untangle.fit","folder":EDITORS,"single":f"layer{config.LAYER}/fit.csv"},
+    "evaluate":{"module":"untangle.evaluate","folder":EVAL,"pattern":"editors/chunk_*.csv","args":["--rows","editors"]},
 }
 
 parser = argparse.ArgumentParser(description="run the gpu stages of part 2 on kaggle")
@@ -51,18 +58,23 @@ for name in args.stages:
         manifest["steps"].append({"step":name,"skipped":"deadline"})
         records.write_json(RESULTS/"manifest.json",manifest)
         continue
+    folder = stage["folder"]/args.model/args.dataset
+    workers = 1 if "single" in stage else copies
     commands = []
-    for w in range(copies):
+    for w in range(workers):
         # each copy of a small model gets its own gpu
         worker_env = dict(env,CUDA_VISIBLE_DEVICES=str(w)) if copies>1 else env
-        commands.append(([sys.executable,"-m",stage["module"],args.dataset,"--model",args.model,"--worker",str(w),"--workers",str(copies)],worker_env))
+        commands.append(([sys.executable,"-m",stage["module"],args.dataset,"--model",args.model,"--worker",str(w),"--workers",str(workers),*stage.get("args",[])],worker_env))
     step = run(name,commands)
-    # judging success by the chunk files because a process can exit badly after saving its work
-    limit = int(os.environ.get("TANGLE_SCENES","0")) or None
-    size = int(os.environ.get("TANGLE_CHUNK",str(part1.CHUNK)))
-    expected = math.ceil(len(data.load_scenes(args.dataset,limit))/size)
-    folder = stage["folder"]/args.model/args.dataset
-    have = len(list(folder.glob(stage["pattern"])))
+    # judging success by the files because a process can exit badly after saving its work
+    if "single" in stage:
+        expected = 1
+        have = int((folder/stage["single"]).exists())
+    else:
+        limit = int(os.environ.get("TANGLE_SCENES","0")) or None
+        size = int(os.environ.get("TANGLE_CHUNK",str(part1.CHUNK)))
+        expected = math.ceil(len(data.load_scenes(args.dataset,limit))/size)
+        have = len(list(folder.glob(stage["pattern"])))
     step["chunks"] = f"{have}/{expected}"
     if have==expected:
         records.write_json(folder/"done.json",{"model":args.model,"revision":part1.MODELS[args.model]["revision"],"dataset":args.dataset,"chunks":expected,"minutes":step["minutes"]})

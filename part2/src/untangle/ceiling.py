@@ -1,4 +1,3 @@
-import os
 import time
 
 from tangle import config as part1
@@ -25,9 +24,7 @@ def ceiling_plans(layers):
 if __name__=="__main__":
     args = work.worker_args("answer every cluttered picture with clean notes at one decoder layer only")
     model,processor = qwen.load(args.model)
-    # the cpu tests use a tiny model with fewer layers so they choose their own
-    layers = [int(x) for x in os.environ.get("UNTANGLE_LAYERS","").split(",") if x] or config.CEILING_LAYERS
-    plans = ceiling_plans(layers)
+    plans = ceiling_plans(config.CEILING_LAYERS)
     names = ["clean","cluttered"]+list(plans)
     swap_plans = [None,None]+[plans[n] for n in names[2:]]
     prefill = part1.DATASETS[args.dataset]["prefill"]

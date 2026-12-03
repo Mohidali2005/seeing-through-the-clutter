@@ -170,3 +170,9 @@ scenes it was tested on.
 ## Change log
 
 - 2026-12-03: frozen as above.
+- 2026-12-03, before any editor was fitted (clarifications the code needed; no data had been seen):
+  rule 9.4: if no setting of an editor is quiet, the setting with the smallest mean edit on clean tokens is taken and
+  the report says so. Rule 9.5: the three ridge strengths are 1e-3, 1e-2 and 1e-1 times the mean variance of the
+  normalised notes; the MLP is trained with Adam at learning rate 1e-4 on batches of 4,096 pairs, its last layer
+  starting at zero so it starts as no edit. Rule 9.2: the leak shares are measured on the cluttered training tokens
+  (clean tokens have no leak). The 1 − cos leak of rule 8 and the leak table use the same square types as rule 9.2.

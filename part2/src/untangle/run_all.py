@@ -1,0 +1,75 @@
+import argparse
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+from tangle import config as part1
+from tangle import data
+from tangle import records
+from tangle.paths import MODELS
+from tangle.paths import RESULTS
+from untangle import config
+from untangle.paths import CEILING
+
+# every gpu stage of part 2 with the worker that runs it and the files its workers leave
+STAGES = {
+    "ceiling":{"module":"untangle.ceiling","folder":CEILING,"pattern":"chunk_*.csv"},
+}
+
+parser = argparse.ArgumentParser(description="run the gpu stages of part 2 on kaggle")
+parser.add_argument("--stages",nargs="+",required=True,choices=list(STAGES))
+parser.add_argument("--model",default=config.MODEL,choices=list(part1.MODELS))
+parser.add_argument("--dataset",default=config.DATASET,choices=list(part1.DATASETS))
+args = parser.parse_args()
+
+start = time.time()
+env = dict(os.environ,TANGLE_START=str(start))
+manifest = {"started":time.strftime("%Y-%m-%d %H:%M:%S"),"model":args.model,"dataset":args.dataset,"steps":[]}
+
+
+def run(name,commands):
+    """Run commands side by side and record their exit codes time and free disk in the manifest"""
+    began = time.time()
+    processes = [subprocess.Popen(command,env=command_env) for command,command_env in commands]
+    codes = [p.wait() for p in processes]
+    step = {"step":name,"exit_codes":codes,"minutes":round((time.time()-began)/60,2),"free_disk_gb":round(shutil.disk_usage("/tmp").free/1e9)}
+    manifest["steps"].append(step)
+    records.write_json(RESULTS/"manifest.json",manifest)
+    print(f"step {step}")
+    return step
+
+
+run("fetch data",[([sys.executable,"-m","tangle.fetch","data"],env)])
+run(f"fetch {args.model}",[([sys.executable,"-m","tangle.fetch",args.model],env)])
+copies = part1.MODELS[args.model]["copies"]
+for name in args.stages:
+    stage = STAGES[name]
+    if (time.time()-start)/3600>part1.GEN_DEADLINE_H:
+        manifest["steps"].append({"step":name,"skipped":"deadline"})
+        records.write_json(RESULTS/"manifest.json",manifest)
+        continue
+    commands = []
+    for w in range(copies):
+        # each copy of a small model gets its own gpu
+        worker_env = dict(env,CUDA_VISIBLE_DEVICES=str(w)) if copies>1 else env
+        commands.append(([sys.executable,"-m",stage["module"],args.dataset,"--model",args.model,"--worker",str(w),"--workers",str(copies)],worker_env))
+    step = run(name,commands)
+    # judging success by the chunk files because a process can exit badly after saving its work
+    limit = int(os.environ.get("TANGLE_SCENES","0")) or None
+    size = int(os.environ.get("TANGLE_CHUNK",str(part1.CHUNK)))
+    expected = math.ceil(len(data.load_scenes(args.dataset,limit))/size)
+    folder = stage["folder"]/args.model/args.dataset
+    have = len(list(folder.glob(stage["pattern"])))
+    step["chunks"] = f"{have}/{expected}"
+    if have==expected:
+        records.write_json(folder/"done.json",{"model":args.model,"revision":part1.MODELS[args.model]["revision"],"dataset":args.dataset,"chunks":expected,"minutes":step["minutes"]})
+    records.write_json(RESULTS/"manifest.json",manifest)
+shutil.rmtree(MODELS/args.model,ignore_errors=True)
+
+manifest["hours"] = round((time.time()-start)/3600,2)
+manifest["complete"] = [s["step"] for s in manifest["steps"] if "chunks" in s and s["chunks"].split("/")[0]==s["chunks"].split("/")[1]]
+records.write_json(RESULTS/"manifest.json",manifest)
+print(f"run finished in {manifest['hours']} h with {len(manifest['complete'])} complete steps")

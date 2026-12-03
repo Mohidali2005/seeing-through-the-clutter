@@ -1,0 +1,63 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from kaggle_secrets import UserSecretsClient
+
+# a probe runs one stage on two scenes and a full mode runs it on every scene
+MODE = "ceilingprobe"
+COMMIT = "0000000000000000000000000000000000000000"
+REPO = "https://github.com/Mohidali2005/seeing-through-the-clutter.git"
+INSTALL = ["transformers==5.22.1"]
+CODE = Path("/tmp/code")
+RESULTS = Path("/kaggle/working/results")
+MODELS = Path("/tmp/tangle_models")
+DATA = Path("/tmp/tangle_data")
+# a results folder of an earlier run attached as a dataset makes this run continue from it
+RESUME = Path("/kaggle/input/untangle-partial/results")
+MODES = {
+    "ceilingprobe":{"scenes":"2","chunk":"1","stages":["ceiling"]},
+    "ceiling":{"scenes":"0","chunk":"20","stages":["ceiling"]},
+}
+
+
+def shell(command):
+    """Run a shell command and return its output as text"""
+    return subprocess.run(command,shell=True,capture_output=True,text=True,executable="/bin/bash").stdout.strip()
+
+
+hf_token = UserSecretsClient().get_secret("HF_TOKEN")
+# the repo is public so it is cloned without a github token
+subprocess.run(["git","clone","--quiet",REPO,str(CODE)],check=True)
+subprocess.run(["git","-C",str(CODE),"checkout","--quiet","--detach",COMMIT],check=True)
+head = subprocess.run(["git","-C",str(CODE),"rev-parse","HEAD"],capture_output=True,text=True,check=True).stdout.strip()
+assert head==COMMIT,f"checked out {head} instead of {COMMIT}"
+print(f"code at commit {head}")
+
+start = time.time()
+subprocess.run([sys.executable,"-m","pip","install","--quiet",*INSTALL],check=True)
+print(f"installed packages in {(time.time()-start)/60:.1f} min")
+
+RESULTS.mkdir(parents=True,exist_ok=True)
+if RESUME.exists():
+    shutil.copytree(RESUME,RESULTS,dirs_exist_ok=True)
+    print(f"continuing from {RESUME}")
+(RESULTS/"environment.json").write_text(json.dumps({
+    "mode":MODE,
+    "commit":COMMIT,
+    "started":time.strftime("%Y-%m-%d %H:%M:%S"),
+    "gpus":shell("nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader"),
+    "packages":shell("pip list 2>/dev/null | grep -i -E '^(torch|torchvision|transformers|tokenizers|huggingface.hub|accelerate|safetensors|numpy|pillow) '"),
+    "python":sys.version,
+},indent=1),encoding="utf-8")
+
+mode = MODES[MODE]
+env = dict(os.environ,
+    PYTHONPATH=f"{CODE/'src'}:{CODE/'scripts'}:{CODE/'part2'/'src'}",
+    TANGLE_RESULTS=str(RESULTS),TANGLE_MODELS=str(MODELS),TANGLE_DATA=str(DATA),
+    TANGLE_SCENES=mode["scenes"],TANGLE_CHUNK=mode["chunk"],HF_TOKEN=hf_token)
+subprocess.run([sys.executable,"-m","untangle.run_all","--stages",*mode["stages"]],env=env,check=True)

@@ -1,0 +1,55 @@
+import torch
+import vqa_scoring
+
+from tangle import config as part1
+from tangle import model as qwen
+
+
+def run_rows(model,processor,prompt,pictures,continuation,make_hook):
+    """Answer one batch greedily and score the correct answer teacher forced with the same hook in place"""
+    inputs = qwen.batch_inputs(model,processor,prompt,pictures)
+    qwen.check_picture(model,inputs)
+    positions = qwen.image_positions(model,inputs["input_ids"])
+    length = inputs["input_ids"].shape[1]
+    with make_hook(positions),torch.no_grad():
+        output = model.generate(**inputs,max_new_tokens=part1.MAX_NEW_TOKENS,do_sample=False)
+    texts = processor.batch_decode(output[:,length:],skip_special_tokens=True)
+    new_tokens = (output[:,length:]!=processor.tokenizer.pad_token_id).sum(1).tolist()
+
+    n = len(pictures)
+    target = torch.tensor(continuation,device=model.device)
+    inputs["input_ids"] = torch.cat([inputs["input_ids"],target[None].repeat(n,1)],1)
+    inputs["attention_mask"] = torch.cat([inputs["attention_mask"],torch.ones(n,len(continuation),dtype=inputs["attention_mask"].dtype,device=model.device)],1)
+    if "mm_token_type_ids" in inputs:
+        inputs["mm_token_type_ids"] = torch.cat([inputs["mm_token_type_ids"],torch.zeros(n,len(continuation),dtype=inputs["mm_token_type_ids"].dtype,device=model.device)],1)
+    with make_hook(positions),torch.no_grad():
+        # keeping only the positions that predict the answer tokens so the logits stay small
+        logits = model(**inputs,use_cache=False,logits_to_keep=len(continuation)+1).logits[:,:-1].float()
+    logp = torch.log_softmax(logits,-1)
+    gold = logp.gather(-1,target[None,:,None].repeat(n,1,1).to(logp.device)).squeeze(-1).sum(-1).tolist()
+    greedy_gold = (logp.argmax(-1)==target.to(logp.device)).all(-1).tolist()
+    return {"texts":texts,"new_tokens":new_tokens,"logprob":gold,"greedy_gold":greedy_gold,"logits":logits}
+
+
+def continuation_of(processor,row,prefill,end_id):
+    """The tokens of the correct answer after the prefill followed by the end of the turn"""
+    assert row["answer"].startswith(prefill),"the answer must start with the prefill"
+    return processor.tokenizer(row["answer"][len(prefill):],add_special_tokens=False).input_ids+[end_id]
+
+
+def table_rows(names,run,row,prefill,model_name,dataset,checks,counts):
+    """Score every answer of one batch and lay the rows out like the part 1 swap table"""
+    truth = vqa_scoring.counts_from_row(row)
+    out = []
+    for i,name in enumerate(names):
+        answer = prefill+run["texts"][i].rstrip()
+        scored = vqa_scoring.score_answer(answer,truth)
+        out.append({
+            "model":model_name,"dataset":dataset,"image_id":row["image_id"],"scene_id":int(row["scene_id"]),
+            "version":row["version"],"split":row["split"],"condition":name,
+            "answer":answer,"parsed":scored["parsed"],"exact_match":scored["exact_match"],
+            "abs_error":scored["abs_error"],"total_bias":scored["total_bias"],"new_tokens":run["new_tokens"][i],
+            "logprob":round(run["logprob"][i],5),"greedy_gold":run["greedy_gold"][i],"check_diff":checks.get(name,""),
+            **counts,
+        })
+    return out

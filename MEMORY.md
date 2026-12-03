@@ -39,7 +39,7 @@ cluttered image is byte-identical to the clean one. That byte-identity is what m
 a square of the picture whose pixels did not change should get an identical internal representation unless clutter
 leaked into it.
 
-## 2. Status at a glance (2026-11-27)
+## 2. Status at a glance (2026-12-03)
 
 | Piece | State |
 |---|---|
@@ -49,7 +49,7 @@ leaked into it.
 | Part 1 (show the entanglement) | **done**: Qwen3-VL-4B (main), Qwen3-VL-8B and Gemma 4 E4B (replications) |
 | Part 1 report | done: `Is the Clutter Tangled In - Part 1 Report (Group 16).pdf` (8 pages, Qwen results) |
 | Gemma 4 E4B replication | done by Zoya (code in this repo since 2026-11-27, results in `results/gemma4e4b_objects_full_results.md.pdf`) |
-| Part 2 (SAE, RQ3) | **not started**; sketch revised in section 10, needs a written and approved plan before code |
+| Part 2 (SAE, RQ3) | **started 2026-12-03**: plan v2 approved by the team, rules frozen in `part2/RULES.md`; code, runs and results in `part2/` (section 10.1) |
 
 ## 3. Datasets
 
@@ -319,38 +319,25 @@ use the real processor files and a tiny random Qwen3-VL / Gemma 4. A normal lapt
 
 ## 10. What is next
 
-### 10.1 Part 2: untangle with a sparse autoencoder (RQ3). Not started.
+### 10.1 Part 2: untangle with a partitioned autoencoder (RQ3). Started 2026-12-03.
 
-Write a plan and get it approved (by Mohid and the team) before any code, the same way Part 1 was done. Part 1 changed
-three things from the original sketch, so revise before planning:
+Everything for Part 2 lives in `part2/` (its README lists the stages and their status). The plan is Maryam's v2
+(`part2/docs/plan_v2.docx`), approved by the team without changes; the professor's review is pending. The decision
+rules, the gates and every detail v2 left open were frozen in `part2/RULES.md` on 2026-12-03, before any Part 2 data.
+Changes are allowed only before the final test and are logged there.
 
-1. **Target the background tokens too.** The original sketch only looked for clutter features on clutter squares. Part
-   1 shows the harm sits in the notes of untouched background squares (B_bg recovers almost all of B on all 3 models).
-2. **Hook the SAE around LLM layer 16 to 20 (Qwen-4B), not layers 6-8.** The cut_L sweep peaks at 16 (3.09) and 20
-   (2.50) and is slightly negative at layers 2-10. Layer 16 notes were not saved in Part 1 (saved: 3, 6, 8, 12, 18, 24,
-   30, 36), so the activations for SAE training have to be recorded again.
-3. **Treat text traps separately.** Qwen-4B shows a hand-over effect only for text traps (B_hand +12.8 pts), and
-   Gemma's text-trap harm is larger when the clutter squares themselves are restored (C - A 27.4 vs B - A 22.6), so a
-   feature set aimed only at untouched squares will not be enough there.
+In short: a partitioned SAE (TopK task block, ReLU + L1 clutter block) is trained on pairs of the same image token in
+a cluttered image and its clean twin, at the residual entering LLM layer 16 of Qwen3-VL-4B, on Objects-VQA. The
+clutter block learns to predict the leak h_x − h_c, which is exactly the edit used at test time (h′ = h − the
+predicted leak of the switched-off slots). The edit covers all 256 image tokens. Two gates stop the work early if a
+one-layer edit cannot help (G1, from a ceiling run) or if even an MLP denoiser cannot help (G2). The final test is a
+5-fold cross-fit over the 425 scenes outside validation (`part2/folds.csv`, 1,700 cluttered images); success is a
+95% range of gap closed above 0, and the SAE must beat a norm-matched random edit.
 
-Original sketch (still the starting point): train our own TopK SAE (~16k features, 8x hidden size or more) on train-split
-image-token activations (~8,750 images x 256 tokens, ~2.2M vectors); label tokens target / clutter / background from the
-`objects` bboxes and the pixel masks; pick features that fire on clutter (or on leaked background) but not on targets,
-**using the train split only**; ablate by subtracting their contribution, `h' = h - sum_{i in C} f_i(h) d_i`, which
-keeps the SAE's reconstruction error so the SAE itself does not hurt accuracy. Evaluate on the **test split** (75 scenes):
-gap closed = (after - cluttered) / (clean - cluttered); success = clearly above 0. Sweep the number of features k.
-Controls: random features of the same count, ablation on clean images (must not drop), activation patching (swap B) as
-the upper bound. Use Qwen3-VL-4B on **Objects-VQA** as the testbed (97% clean).
-
-Predictions from the sketch: text traps recover most (distinct text features); look-alikes are hardest (they share
-features with the targets, and removing the "defect" features could make a look-alike look more like a target); random
-objects have little to recover; Hard's `wrong_color` depends on the question, so one fixed feature set cannot handle it.
-
-Open design questions to settle in the plan: which activations to record (all 256 tokens at layer 16 or 20 for all five
-Objects versions, plus Shapes and Hard?); one SAE over all datasets or one per dataset; how to define the clutter
-feature set when clutter leaks into background tokens (label by the diff between clean and cluttered activations of the
-same square, which the matched scenes make possible); whether to repeat on Gemma 4 E4B, which would first need a layer
-sweep (cut_L rows are implemented for Qwen; Gemma ran only the short swap rows).
+Code: package `untangle` in `part2/src/untangle/`, which imports the shared parts from Part 1's `tangle` package
+(Part 1's code is not changed). Tests in `part2/tests/` share the tiny-model fixtures in the root `conftest.py`. Kaggle
+runs use the Part 1 kernel (same pinned environment) with the launcher in `part2/kaggle/`; each GPU stage runs as a
+2-scene probe first, then in full.
 
 ### 10.2 Smaller open items
 
@@ -381,6 +368,9 @@ sweep (cut_L rows are implemented for Qwen; Gemma ran only the short swap rows).
 - **2026-11-24:** Zoya's Gemma results exported as `gemma4e4b_objects_full_results.md.pdf`.
 - **2026-11-27:** Gemma code (fast-forwarded from Zoya's fork), the Part 1 statistics, figures, health reports, report PDF
   and the Gemma results committed; this file written.
+- **2026-12-01:** Maryam's Part 2 plan reviewed against the Part 1 code and raw swap rows; v2 written with six fixes.
+- **2026-12-03:** v2 approved by the team; the `part2/` folder, the frozen rules and the cross-fit folds committed.
+  The course deadline is more than a month away (the exact date is still not recorded).
 
 Commit history of the repo (oldest first): `fbc26a1` datasets, study reports and the study code; `a48b607` probe run
 pinned; `235b679` health report tool; `9f8933b` smoke run pinned; `d7ce899` two-GPU fix and 8B swap rows;

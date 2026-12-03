@@ -1,0 +1,172 @@
+# Part 2 decision rules
+
+Frozen on 2026-12-03, before any Part 2 data existed. The commit that adds this file is the timestamp.
+
+Source: the Part 2 plan v2 ([docs/plan_v2.docx](docs/plan_v2.docx), Maryam Zafar, revised 1 December 2026), approved
+by the team without changes. The professor's review is pending. Changes are allowed only before the final test
+(stage 4) and are listed in the change log at the end, with the date and the reason. Nothing here changes after the
+test has been run.
+
+Sections 1 to 8 restate v2 section 6 and the gates of v2 section 7. Section 9 settles the details that v2 leaves open.
+
+## 1. Setting
+
+- Model: Qwen3-VL-4B-Instruct at the revision pinned in Part 1 (`src/tangle/config.py`), float16, greedy decoding,
+  the same prompt as Study 3 and Part 1.
+- Data: Objects-VQA, the four cluttered versions (random_objects, lookalikes, text_traps, everything) and their clean
+  twins. Splits are by scene: 350 train, 75 validation, 75 test.
+- Edit point: the residual stream at the 256 image tokens as it enters decoder layer 16 of 36. This is the hook of
+  Part 1's `cut_16` row. Layer 20 is the second choice (rule 9.7).
+- Edit scope: all 256 image tokens, with no pixel mask. The image comes before the question, so the edit does not
+  depend on the question.
+- Notation: h is an image-token activation, h_x the activation in the cluttered image and h_c the same square in the
+  clean twin. A is the plain cluttered image, D the plain clean image.
+
+## 2. Primary test
+
+Five-fold cross-fitting over the 425 scenes outside validation ([folds.csv](folds.csv)). With every setting frozen
+(section 10), each fold's editor is trained on the other 340 scenes and edits its own 85 scenes, so the 1,700 cluttered
+images are each edited once, by an editor that never saw their scene. Validation scenes are never tested.
+
+    gap closed = (acc_after - acc_A) / (acc_D - acc_A)
+
+Accuracy is exact match from `scripts/vqa_scoring.py`. Gap closed is a ratio of sums over images, pooled over the four
+cluttered versions. Its 95% range comes from 10,000 bootstrap resamples over scenes.
+
+**Success: the 95% range of gap closed is above 0.**
+
+## 3. Required comparison
+
+To say that the clutter slots did it: **the partitioned SAE edit minus a norm-matched random edit** (rule 9.9) has a
+95% range of the accuracy difference above 0. Part 1's B_noise row showed that a random push of leak size can raise
+accuracy by itself (+4.7 [3.1, 6.2] points), so a rule that the random edit "must not help" would be the wrong rule.
+
+## 4. Reported alongside
+
+- The linear editors (a) and (b) and the plain SAE, at the same k and α.
+- Random clutter slots at the same k (does the ranking matter?).
+- Share of the ceiling reached: `cut16_all` for the all-token edit, `cut16_U` for the untouched-only edit (Part 1's
+  rule was to untangle the untouched notes).
+- Clean images must not get worse: on the 425 clean images, each edited by its fold's editor, the upper end of the
+  95% range of the accuracy drop (plain clean minus edited clean) stays below 2 points. The log-probability change is
+  reported.
+- Per version, with an exact McNemar test against A. Predictions: random_objects gains little (7.3 points to win on the
+  425 scenes), look-alikes gain most at layer 16, text traps gain least from a layer-16 edit.
+- Over- and under-counting rates from the scorer.
+- The official 75-scene test split on its own, for comparison with v1.
+
+## 5. What each outcome means
+
+| Result | Reading |
+|---|---|
+| Gap closed above 0, beats the random edit, beats the linear editors | Sparse clutter slots untangle the clutter. RQ3: yes. |
+| Gap closed above 0, beats the random edit, about equal to linear | The clutter sits in a low-rank linear subspace; the SAE adds names, not accuracy. RQ3: yes, said plainly. |
+| Gap closed above 0, does not beat the random edit | Edits help, but not through the clutter features. RQ3: not shown. |
+| Gap closed not above 0, ceiling (`cut16_all`) clearly above A | Removable in principle; our editor failed. Report it, then try two layers. |
+| Ceiling not above A (gate G1) | A one-layer edit cannot fix it. Known before training; change the design. |
+
+## 6. Gates
+
+Both gates use the 75 validation scenes (300 cluttered images) and the same rule: **a gate passes if the accuracy
+gain over A is above 0 as a point estimate AND the 95% range of the gain in log-probability of the correct answer
+(teacher-forced, 10,000 scene resamples) is above 0.** 300 images cannot resolve small accuracy gains, so a gate
+stops only clear dead ends. The final test keeps the stricter rule of section 2.
+
+- **G1, after stage 1 (ceiling):** `cut16_all` against A. Pass: go on to stage 2. Fail: stop; a two-layer edit
+  (layers 16 and 20) needs its own written plan before any training.
+- **G2, after stage 2 (cheap editors):** the MLP denoiser against A, with the model in the loop. Pass: go on to the
+  SAEs. Fail: stop. The denoiser is the best any per-token edit at this layer can do, so no SAE would help.
+
+## 7. Built-in checks (all must pass before any result is read)
+
+- Every edit row with nothing switched off gives logits identical to the plain cluttered row (A), exactly.
+- In the ceiling run, A equals plain cluttered and D equals plain clean, exactly (answers and logits).
+- The oracle edit (replace h with its clean twin at layer 16) gives the answers of the stage-1 `cut16_all` row.
+- The edit computed offline from saved activations equals the edit made inside the hook, on 20 scenes (relative
+  difference below 1e-2, which allows for batch rounding and catches a wrong 1/s scale).
+- Activations recorded at layer 18 for the first 20 scenes give the same object and background means as Part 1's
+  saved notes (one picture per pass, as Part 1 recorded them).
+- Two passes of the same clean picture give identical activations. No NaN or inf anywhere. 100% of answers parsed.
+- Clutter-block activity on clean tokens is near 0 (the threshold of rule 9.4) before the test is run.
+- Split hygiene, asserted in the code: no editor is trained on a scene it edits in the test; validation scenes are
+  never trained on in the test and never tested; the test is run once.
+- Cross-run checks (rule 9.11).
+
+## 8. Mechanism checks (no extra model run)
+
+- Leak left after the edit, 1 − cos(h′, h_c) against 1 − cos(h, h_c), per square type (object, background, clutter).
+- Version information left by the edit: Part 1's probe 2 (standardised features, logistic regression with C = 1,
+  5 folds grouped by scene, chance 25%) on the mean of h′ − h_c against h − h_c over the same squares. A probe on the
+  task code z_t would be at chance by construction, so it is not used.
+- Clutter-block activity on clean tokens.
+
+## 9. Details settled before any data
+
+1. **α is the fraction of a slot that is kept.** A switched-off slot is set to α·z: α = 0 is fully off, 0.5 half off,
+   −0.5 reversed. The edit is h′ = h − s⁻¹ Σ_switched-off (1 − α)·z_c,i·d_i, so with nothing switched off h′ = h
+   exactly. (v2 writes the factor as α, which would make its α = 0 a no-op.)
+2. **Token types and w_type.** Square types follow Part 1: clutter = any pixel differs from the clean twin; object =
+   untouched and overlapping a target's box; background = the other untouched squares. In the weighted leak loss,
+   object, background and clutter squares each carry one third of the total on the training scenes, using the leak
+   sizes measured in stage 2. Clean pairs (target 0) take the object or background weight of their square.
+3. **Normalisation.** Subtract the mean of the training tokens and scale by s so the mean norm is √2560. Fitted again
+   on every training set (the 350 train scenes, then each fold's 340 scenes).
+4. **Choosing an editor's own settings** (offline, on validation): the lowest weighted leak loss on validation tokens
+   (clean pairs included), among settings whose edit is quiet on clean tokens: the mean edit norm on clean tokens is
+   below 5% of the mean leak norm on cluttered background tokens. For the plain SAE: the lowest validation
+   reconstruction error.
+5. **Cheap editors.** (a) the top-k leak directions (principal directions of the weighted leak) ablated to the clean
+   mean, h − P_k(h − μ_clean), k from 1, 4, 16, 64; (b) reduced-rank ridge regression of the leak, h − (Âh + b),
+   rank from 16, 64, 256, three ridge strengths; (c) an MLP denoiser 2560 → 2048 → 2560 that predicts the leak,
+   trained on the weighted leak loss with early stopping on validation. All are trained on the 350 train scenes.
+6. **SAE settings.** Partitioned SAE v2: one encoder; task block TopK with k = 32 of 4,096 slots and AuxK; clutter
+   block ReLU with an L1 penalty and no fixed k; unit-norm decoder columns; encoder initialised as the decoder
+   transposed. Loss L_clean + w_type·L_leak + λ₁‖z_c‖₁ + λ_inv·L_inv + λ_aux·AuxK with λ_inv = 1 (off for the first
+   10% of steps, then ramped up), λ_aux = 1/32. Grid at layer 16: clutter slots 128 or 256 × λ₁ 3e-4, 1e-3 or 3e-3
+   (6 runs); plain TopK SAE with 4,096 or 8,192 slots and k = 32 (2 runs). Adam, learning rate 2e-4, batches of
+   4,096 pairs, early stopping on the validation leak loss (patience 3 epochs, at most 50). The chosen partitioned
+   setting is also trained at layer 20.
+7. **Ranking clutter slots.** Candidates are the slots that fire more on cluttered than on clean tokens. They are
+   ranked by attribution on the validation images: the first-order gain in log-probability of the correct answer
+   from removing the slot, using the gradient at the edit layer. The top 16 are also checked by direct ablation
+   (log-probability only).
+8. **k, α and the layer.** Sweep k = 1, 4, 16, 64 and all × α = 0, 0.5, −0.5, at layer 16 and at layer 20, on the
+   validation images with the model in the loop. Pick the highest validation accuracy; ties go to the larger
+   log-probability gain, then to layer 16.
+9. **Plain SAE and controls.** The plain SAE uses the chosen k and α. Its features are ranked by mean activation on
+   cluttered tokens minus their clean twins, on the training scenes. The random edit has, per token, the same length
+   as the partitioned SAE's edit and a random Gaussian direction, seeded by image. Random slots are k clutter slots
+   drawn at random, seeded by image.
+10. **Folds.** A permutation (seed 0) of the 425 scene ids outside validation, cut into 5 folds of 85, written to
+    [folds.csv](folds.csv). In the test, each fold's editors are trained with the frozen settings, including the
+    number of epochs found in stage 3, so validation is not used again for stopping.
+11. **Cross-run checks.** The plain clean and plain cluttered answers of each Part 2 run match Part 1's full run for at
+    least 99% of images, and `cut16_U`'s pooled log-probability gain over A is within 0.05 nats of Part 1's `cut_16`
+    (3.09).
+
+## 10. Frozen settings (filled in after stage 3, before the test)
+
+| Setting | Value |
+|---|---|
+| Edit layer | not chosen yet |
+| Partitioned SAE (clutter slots, λ₁, epochs) | not chosen yet |
+| k and α | not chosen yet |
+| Plain SAE (slots, epochs) | not chosen yet |
+| Linear editors (k; rank and ridge) and MLP epochs | not chosen yet |
+
+## 11. Reference numbers from Part 1
+
+Objects, Qwen3-VL-4B, pooled over the four cluttered versions (accuracy %). Compare each result with the column of the
+scenes it was tested on.
+
+| Run | All 500 | Outside validation 425 | Test 75 | Validation 75 |
+|---|---|---|---|---|
+| A, plain cluttered | 47.4 | 47.4 | 52.0 | 47.7 |
+| B, untouched squares clean at every layer (a reference, not a bound) | 76.0 | 75.6 | 77.7 | 78.3 |
+| D, plain clean | 97.2 | 96.9 | 100.0 | 98.7 |
+| D − A | 49.8 | 49.5 | 48.0 | 51.0 |
+| `cut_16` log-probability gain (nats) | 3.09 | 3.09 | 2.89 | 3.10 |
+
+## Change log
+
+- 2026-12-03: frozen as above.

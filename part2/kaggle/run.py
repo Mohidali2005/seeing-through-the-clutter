@@ -10,7 +10,7 @@ from kaggle_secrets import UserSecretsClient
 
 # a probe runs one stage on two scenes and a full mode runs it on every scene
 MODE = "ceilingprobe"
-COMMIT = "0000000000000000000000000000000000000000"
+COMMIT = "df28abfa2b53487de780477c585fd5e0056beeab"
 REPO = "https://github.com/Mohidali2005/seeing-through-the-clutter.git"
 INSTALL = ["transformers==5.22.1"]
 CODE = Path("/tmp/code")

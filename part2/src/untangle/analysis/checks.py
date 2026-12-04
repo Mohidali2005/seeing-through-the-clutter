@@ -11,6 +11,7 @@ from tangle import records
 from tangle.analysis.common import load_swap
 from untangle import config
 from untangle.paths import ANALYSIS
+from untangle.split import folds
 
 parser = argparse.ArgumentParser(description="health report of one downloaded part 2 run")
 parser.add_argument("results",type=Path,help="the results folder of a downloaded run")
@@ -127,6 +128,49 @@ for layer_folder in sorted((args.results/"editors").glob("*/*/layer*")):
         lines.append(f"- chosen: partitioned {c['partitioned']} ({'quiet' if c['partitioned_quiet'] else 'not quiet'}), plain {c['plain']}, candidate clutter slots per layer {c['candidates']}")
     lines.append("")
 
+for root in sorted((args.results/"editors").glob("*/*/crossfit")):
+    fold_of = folds()
+    jobs = {}
+    for path in sorted(root.glob("fold*/*.json")):
+        s = json.loads(path.read_text(encoding="utf-8"))
+        jobs[(s["fold"],s["family"])] = s
+    lines.append(f"## Cross fit {root.parent.parent.name} {root.parent.name}: {len(jobs)} of {len(config.CROSSFIT_JOBS)} jobs")
+    hygiene = True
+    finite = True
+    for (fold,family),s in sorted(jobs.items()):
+        train = set(s["train_scenes"])
+        tested = set(s["test_scenes"])
+        # a fold trains on the other folds only and edits its own scenes only
+        hygiene = hygiene and not train&tested and all(fold_of[x] not in ("val",fold) for x in train) and all(fold_of[x]==fold for x in tested)
+        hygiene = hygiene and all(fold_of[x]=="val" for x in s["val_scenes"])
+        line = f"- fold {fold} {family}: {len(train)} training scenes ({s['train_pairs']:,} pairs), {len(tested)} test scenes, {s['minutes']} min"
+        if family=="partitioned":
+            line += (f", {s['epochs']} epochs, mean edit on clean validation tokens at alpha {config.FROZEN['alpha']:g} {s['clean_edit_alpha']:.4g} "
+                     f"(quiet below {s['quiet_limit']:.4g}), clean tokens with a clutter slot active {s['clutter_active_clean']:.1%}, dead task slots {s['dead_task']:.1%}")
+        elif family=="plain":
+            line += f", {s['epochs']} epochs, validation rebuild error {s['val_score']:.4f}, mean edit on clean validation tokens {s['clean_edit_alpha']:.4g}"
+        else:
+            line += ", validation leak loss "+", ".join(f"{n} {s[n+'_val_leak_loss']:.4f}" for n in ["lin_a","lin_b","mlp"])
+        lines.append(line)
+        numbers = [v for k,v in s.items() if isinstance(v,float) and not k.startswith("leak_explained")]
+        finite = finite and all(np.isfinite(numbers))
+    parts = [s for (fold,family),s in jobs.items() if family=="partitioned"]
+    verdicts += [("every job of the cross fit finished",len(jobs)==len(config.CROSSFIT_JOBS)),
+                 ("no editor was trained on a scene it edits or on a validation scene",hygiene),
+                 ("every fold's autoencoder is quiet on clean tokens at the chosen alpha before the test",bool(parts) and all(s["quiet"] for s in parts)),
+                 ("every number of the cross fit is finite",finite)]
+    lines.append("")
+
+for folder in sorted((args.results/"mechanism").glob("*/*")):
+    parts = [np.load(f) for f in sorted(folder.glob("chunk_*.npz"))]
+    pictures = sum(len(p["image_id"]) for p in parts)
+    # a square type a picture does not have is nan so only the types it has must be finite
+    finite = all(bool(np.isfinite(p[n][p["count"]>0]).all()) for p in parts for n in p.files if n=="base" or n.startswith("left"))
+    finite = finite and all(bool(np.isfinite(p[n]).all()) for p in parts for n in p.files if n.startswith(("change","clean_active","clean_l1","clean_edit")))
+    lines += [f"## Mechanism {folder.parent.name} {folder.name}: {pictures} cluttered and {sum(len(p['clean_image_id']) for p in parts)} clean pictures",
+              f"- every leak and clean activity value is finite: {finite}",""]
+    verdicts += [("every mechanism value is finite",finite)]
+
 for folder in sorted((args.results/"rank").glob("*/*")):
     parts = [np.load(f) for f in sorted((folder/"attrib").glob("chunk_*.npz"))]
     parts = [p for p in parts if len(p["image_id"])]
@@ -165,6 +209,23 @@ for folder in sorted(f for f in (args.results/"eval").glob("*/*/*") if f.is_dir(
               "- every difference is a share of the size of the notes"]
     verdicts += [("nothing removed equals the plain row",gap==0 and same==1),("every answer parsed",parsed==1),
                  ("the edit inside the model is the editor's own output",hook.notna().any() and hook.max()==0)]
+    if folder.name=="test":
+        fold_of = folds()
+        recorded = {int(x) for f in sorted((args.results/"acts_check"/folder.parent.parent.name/folder.parent.name).glob("chunk_*.npz")) for x in np.load(f)["scene_id"]}
+        expected = {x for x in recorded if fold_of[x]!="val"}
+        once = bool((table.groupby(["image_id","condition"]).size()==1).all())
+        right_fold = bool((table["fold"].astype(str)==table["scene_id"].map(fold_of).astype(str)).all())
+        covered = set(table["scene_id"])==expected
+        lines.append(f"- the test edits {table['scene_id'].nunique()} of the {len(expected)} recorded scenes outside validation, every picture and row once: {once}, every row with its scene's fold: {right_fold}")
+        verdicts += [("the test edits every scene outside validation once with its own fold's editors",once and right_fold and covered)]
+    if args.part1 is not None and "cluttered" in answers.columns:
+        old = load_swap(args.part1/"swap"/folder.parent.parent.name/folder.parent.name)
+        old_answers = old.pivot_table(index="image_id",columns="condition",values="answer",aggfunc="first")
+        shared = answers.index.intersection(old_answers.index)
+        agree_clean = (answers.loc[shared,"clean"]==old_answers.loc[shared,"clean"]).mean()
+        agree_cluttered = (answers.loc[shared,"cluttered"]==old_answers.loc[shared,"cluttered"]).mean()
+        lines.append(f"- plain answers against the part 1 full run on {len(shared)} cluttered pictures: clean {agree_clean:.2%}, cluttered {agree_cluttered:.2%}")
+        verdicts += [("plain answers of the evaluation match part 1 on at least 99% of images",len(shared)>0 and min(agree_clean,agree_cluttered)>=0.99)]
     oracles = [name for name in answers.columns if re.fullmatch(r"oracle\d*",name)]
     if args.ceiling is not None and oracles:
         ceiling = load_swap(args.ceiling/"ceiling"/folder.parent.parent.name/folder.parent.name)

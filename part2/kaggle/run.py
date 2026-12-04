@@ -29,6 +29,9 @@ MODES = {
     "editors":{"scenes":"0","chunk":"20","stages":["acts","fit","evaluate"]},
     "saeprobe":{"scenes":"4","chunk":"1","stages":["acts","fitsae","choose","attrib","rank","ablate","sweep"]},
     "sae":{"scenes":"0","chunk":"20","stages":["acts","fitsae","choose","attrib","rank","ablate","sweep"]},
+    # six scenes give every fold one scene to edit and four to train on with one validation scene
+    "testprobe":{"scenes":"6","chunk":"1","stages":["acts","crossfit","mechanism","test"]},
+    "test":{"scenes":"0","chunk":"20","stages":["acts","crossfit","mechanism","test"]},
 }
 
 

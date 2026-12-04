@@ -62,13 +62,17 @@ SWEEP = [f"sae{layer}_k{k}_a{a:g}" for layer in ACT_LAYERS for k in SWEEP_K for 
 EVAL_ROWS = {
     "editors":{"cluttered":[["nothing","oracle","lin_a","lin_b","mlp","mlp_random"]],"clean":[["nothing","lin_a","lin_b","mlp"]]},
     "sweep":{"cluttered":[["nothing",f"oracle{LAYER}",f"oracle{ALT_LAYER}"]+SWEEP[:3],SWEEP[3:]],"clean":[["nothing"]+SWEEP]},
+    # the test keeps the oracle in a batch of eight rows so it can be compared exactly with the ceiling run
+    "test":{"cluttered":[["nothing","oracle","sae","sae_random","sae_untouched","mlp"],["lin_a","lin_b","plain_sae"]],
+            "clean":[["nothing","sae","sae_random","lin_a","lin_b","plain_sae","mlp"]]},
 }
 
 # the settings chosen on validation in stages 2 and 3 and frozen before the test
 # the epochs are the best validation epochs so the test trains each fold for exactly that long
 # the plain autoencoder switches off as many features as the partitioned one switches off clutter slots
+# the chosen layer is the edit layer 16 which the cpu tests replace with a layer of their tiny model
 FROZEN = {
-    "layer":16,
+    "layer":LAYER,
     "partitioned":{"name":"part256_0.003","clutter":256,"l1":3e-3,"task":SAE_TASK,"epochs":41},
     "k":"all",
     "alpha":-0.5,
@@ -77,3 +81,7 @@ FROZEN = {
     "lin_b":{"rank":16,"strength":1e-1},
     "mlp":{"epochs":46},
 }
+# the test trains every editor again on each fold and the two gpus share these jobs so both take about as long
+CROSSFIT_JOBS = [(fold,family) for family in ["plain","partitioned","cheap"] for fold in range(FOLDS)]
+# the editors whose leak left and version information the mechanism tables read from the saved activations
+MECHANISM = ["sae","sae_random","lin_a","lin_b","plain_sae","mlp"]

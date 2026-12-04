@@ -1,4 +1,6 @@
 import argparse
+import json
+import os
 import re
 import time
 
@@ -19,6 +21,7 @@ from untangle.paths import ACTS
 from untangle.paths import EDITORS
 from untangle.paths import EVAL
 from untangle.ranking import ranked
+from untangle.split import folds
 
 parser = argparse.ArgumentParser(description="answer pictures with editors put into the model at the edit layer")
 parser.add_argument("dataset",choices=list(part1.DATASETS))
@@ -48,10 +51,12 @@ if __name__=="__main__":
     spec = config.EVAL_ROWS[args.rows]
     folder = EDITORS/args.model/args.dataset
     names = sorted({name for batches in spec.values() for batch in batches for name in batch})
-    # every editor that does not depend on the picture is made once
+    test = args.rows=="test"
+    fold_of = folds()
+    # every editor that does not depend on the picture is made once and the test makes its editors per fold
     made = {}
     saes = {}
-    for name in names:
+    for name in [] if test else names:
         sweep = SWEEP_ROW.match(name)
         if name=="nothing":
             made[name] = editors.Nothing()
@@ -67,7 +72,15 @@ if __name__=="__main__":
             sae,mean,scale,order = saes[layer]
             slots = list(autoencoder.clutter_slots(sae)) if k=="all" else [sae.task+s for s in order[:int(k)]]
             made[name] = autoencoder.SlotEdit(sae,mean,scale,slots,alpha)
-    wanted = sorted(s["scene_id"] for s in data.load_scenes(args.dataset) if s["split"]==args.split)
+    crossfit = folder/"crossfit"
+    by_fold = {}
+    trained = {}
+    if test:
+        fits = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(crossfit.glob("fold*/partitioned.json"))]
+        # the test starts only when every fold's edit is quiet on clean tokens but a probe trains on too few scenes for that
+        assert fits and (all(f["quiet"] for f in fits) or os.environ.get("TANGLE_SCENES","0")!="0"),"an autoencoder is not quiet on clean tokens so the test must not run"
+    # the test edits every scene outside validation and the other stages edit one split
+    wanted = sorted(s["scene_id"] for s in data.load_scenes(args.dataset) if (fold_of[s["scene_id"]]!="val" if test else s["split"]==args.split))
     # the offline edit is compared with the edit made inside the model on the first scenes
     check_ids = set(wanted[:config.CHECK_SCENES])
     chunks,total = work.my_chunks(args.dataset,args.worker,args.workers)
@@ -89,6 +102,20 @@ if __name__=="__main__":
             if check and acts is None:
                 saved = np.load(ACTS/args.model/args.dataset/f"chunk_{k:03d}.npz")
                 acts = {layer:saved[f"h{layer}"] for layer in config.ACT_LAYERS}
+            fold = fold_of[scene["scene_id"]]
+            if test and fold not in by_fold:
+                where = crossfit/f"fold{fold}"
+                part,part_state = autoencoder.load(where/"sae.pt")
+                whole,whole_state = autoencoder.load(where/"plain.pt")
+                order = [int(r["slot"]) for r in records.read_csv(where/"plain_rank.csv")]
+                by_fold[fold] = {"nothing":editors.Nothing(),"oracle":editors.Oracle(),
+                                 "sae":autoencoder.SlotEdit(part.to(model.device),part_state["mean"].to(model.device),part_state["scale"],autoencoder.clutter_slots(part),config.FROZEN["alpha"]),
+                                 "plain_sae":autoencoder.SlotEdit(whole.to(model.device),whole_state["mean"].to(model.device),whole_state["scale"],order[:config.FROZEN["plain"]["features"]],config.FROZEN["alpha"]),
+                                 **{name:editors.load(where/f"{name}.pt") for name in ["lin_a","lin_b","mlp"]}}
+                trained[fold] = set().union(*[json.loads((where/f"{family}.json").read_text(encoding="utf-8"))["train_scenes"] for family in ["partitioned","plain","cheap"]])
+            # no editor of the test may have been trained on the scene it edits
+            assert not test or scene["scene_id"] not in trained[fold],f"scene {scene['scene_id']} was in its own editors' training scenes"
+            use = by_fold[fold] if test else made
             pictures = [data.load_image(args.dataset,row) for row in scene["rows"]]
             prompt = qwen.prompt_text(processor,scene["rows"][0]["question"],prefill)
             positions = qwen.image_positions(model,qwen.batch_inputs(model,processor,prompt,[pictures[0]])["input_ids"])
@@ -96,14 +123,19 @@ if __name__=="__main__":
                 # a clean picture is edited from row 0 and a cluttered one from its plain row 1
                 source = 0 if v==0 else 1
                 plain = ["clean"] if v==0 else ["clean","cluttered"]
-                if "mlp_random" in names:
-                    made["mlp_random"] = editors.Random(made["mlp"],scene["scene_id"]*100+v)
                 continuation = rows.continuation_of(processor,row,prefill,end_id)
                 m = data.masks(pictures[0],pictures[v],data.objects_of(row),family)
                 counts = {"n_object":int(m["object"].sum()),"n_background":int(m["background"].sum()),"n_clutter":int(m["clutter"].sum())}
+                # the controls and the untouched only edit depend on the picture so they are made for each one
+                if "mlp_random" in names:
+                    use["mlp_random"] = editors.Random(use["mlp"],scene["scene_id"]*100+v)
+                if "sae_random" in names:
+                    use["sae_random"] = editors.Random(use["sae"],scene["scene_id"]*100+v)
+                if "sae_untouched" in names:
+                    use["sae_untouched"] = editors.Only(use["sae"],torch.from_numpy(~m["clutter"]))
                 for b,batch in enumerate(spec["clean" if v==0 else "cluttered"]):
                     here = plain+batch
-                    hook = Editing(model,positions,[None]*len(plain)+[(source,made[n],layer_of(n,args.layer)) for n in batch],args.layer,keep=check)
+                    hook = Editing(model,positions,[None]*len(plain)+[(source,use[n],layer_of(n,args.layer)) for n in batch],args.layer,keep=check)
                     run = rows.run_rows(model,processor,prompt,[pictures[0]]+[pictures[v]]*(len(here)-1),continuation,lambda p:hook)
                     checks = {"nothing":float((run["logits"][here.index("nothing")]-run["logits"][source]).abs().max())} if "nothing" in batch else {}
                     table = rows.table_rows(here,run,row,prefill,args.model,args.dataset,checks,counts)
@@ -118,12 +150,13 @@ if __name__=="__main__":
                                 clean = torch.from_numpy(acts[layer][j,0]).to(model.device)
                                 # every gap is a share of the size of the notes so a quiet editor does not inflate it
                                 size = notes.float().norm()
-                                again = made[here[r]](notes,first)
+                                again = use[here[r]](notes,first)
                                 online = notes.float()-edited.float()
-                                offline = h.float()-made[here[r]](h,clean).float()
+                                offline = h.float()-use[here[r]](h,clean).float()
                                 gaps[here[r]] = (float((again.float()-edited.float()).norm()/size),float((offline-online).norm()/size),float((h.float()-notes.float()).norm()/size))
                     for t in table:
                         t["hook_gap"],t["offline_gap"],t["input_gap"] = gaps.get(t["condition"],("","",""))
+                        t["fold"] = fold
                     # the plain rows of a picture are written once
                     results += table if b==0 else [t for t in table if t["condition"] not in plain]
         if results:

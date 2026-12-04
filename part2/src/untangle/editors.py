@@ -87,6 +87,17 @@ class Random(Editor):
         return direction/direction.norm(dim=-1,keepdim=True)*size
 
 
+class Only(Editor):
+    """Another editor's edit made only on the chosen image tokens so the others keep their notes"""
+
+    def __init__(self,base,keep):
+        self.base = base
+        self.keep = keep
+
+    def delta(self,h):
+        return self.base.delta(h)*self.keep.to(h.device)[:,None].to(h.dtype)
+
+
 def mlp_net(width):
     """The two layer network of the denoiser whose last layer starts at zero so it starts as no edit"""
     net = torch.nn.Sequential(torch.nn.Linear(width,config.MLP_HIDDEN),torch.nn.GELU(),torch.nn.Linear(config.MLP_HIDDEN,width))

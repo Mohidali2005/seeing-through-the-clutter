@@ -16,6 +16,7 @@ from untangle.paths import ACTS_CHECK
 from untangle.paths import CEILING
 from untangle.paths import EDITORS
 from untangle.paths import EVAL
+from untangle.paths import MECHANISM
 from untangle.paths import RANK
 
 # every gpu stage of part 2 with the worker that runs it and the files it leaves
@@ -32,6 +33,10 @@ STAGES = {
     "rank":{"module":"untangle.ranking","folder":EDITORS,"single":f"layer{config.ALT_LAYER}/rank.csv"},
     "ablate":{"module":"untangle.rank","folder":RANK,"pattern":"ablate/chunk_*.csv","args":["--ablate"]},
     "sweep":{"module":"untangle.evaluate","folder":EVAL,"pattern":"sweep/chunk_*.csv","args":["--rows","sweep"]},
+    # the test trains every editor again on each fold and is done when every job has its summary
+    "crossfit":{"module":"untangle.crossfit","folder":EDITORS,"pattern":"crossfit/fold*/*.json","expected":len(config.CROSSFIT_JOBS)},
+    "mechanism":{"module":"untangle.mechanism","folder":MECHANISM,"pattern":"chunk_*.npz"},
+    "test":{"module":"untangle.evaluate","folder":EVAL,"pattern":"test/chunk_*.csv","args":["--rows","test"]},
 }
 
 parser = argparse.ArgumentParser(description="run the gpu stages of part 2 on kaggle")

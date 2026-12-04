@@ -229,3 +229,21 @@ scenes it was tested on.
   limit 1.36), on each fold's own limit. (5) With k = all the partitioned edit needs no ranking in the test. Recorded,
   not changed: α = −0.5 is the end of the swept grid, so a stronger reversal might do better on validation; the grid is
   not widened, because it was fixed before the data.
+- 2026-12-05, stage 4 code written, before the test was run (no test data existed): (1) Correction of the entry above:
+  rule 9.4's limit is measured on the validation tokens, so it is the same for every fold (1.36), not a limit of each
+  fold. The test refuses to start unless every fold's SAE edit at α = −0.5 is below it on the clean validation tokens.
+  (2) Rule 7, oracle: each cluttered picture runs two batches after its plain rows. The first has 8 rows (nothing,
+  oracle, sae, sae_random, sae_untouched, mlp), so the oracle must equal the stage 1 `cut16_all` row exactly, as
+  before. The second holds lin_a, lin_b and plain_sae. Each clean picture runs one batch of 8 rows. (3) Each fold's
+  editors are trained for the frozen number of epochs with no early stopping; their validation numbers are reported
+  only. Each fold refits the normalisation, the type weights and the plain SAE's feature ranking on its 340 scenes.
+  (4) Section 5: "beats the linear editors" means the 95% ranges of SAE − lin_a and SAE − lin_b (pooled accuracy) are
+  both above 0; otherwise the second row of the table applies, and both differences are reported. "Ceiling clearly
+  above A" means the 95% range of oracle − A is above 0. (5) Section 4: sae_untouched is the chosen edit applied to
+  the untouched squares only (the clutter squares keep their notes). Its share of the ceiling uses stage 1's `cut16_U`
+  rows on the same pictures; the all-token edit's share uses the oracle row. Over- and under-counting are the shares
+  of pictures whose total count error (from the scorer) is above or below 0. The per-fold accuracies are reported.
+  (6) Rule 8: the edit is computed from the saved activations, as the hook would make it. 1 − cos with the clean twin
+  is pooled over the tokens of each square type. Probe 2 reads, for each cluttered picture, the mean of h′ − h_c (and
+  of h − h_c) over its untouched squares, with Part 1's settings. The editors read are sae, sae_random, lin_a, lin_b,
+  plain_sae and mlp. (7) Rule 9.11's plain-answer check (at least 99% equal to Part 1) is applied to the test run.

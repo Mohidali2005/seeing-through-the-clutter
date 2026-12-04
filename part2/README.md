@@ -19,7 +19,7 @@ Every stage that uses the GPU runs first as a 2-scene probe, then in full. Every
 | 1 | Ceiling run: clean notes at layer 16 or 20 only, untouched squares or all squares, real answers, 500 scenes; gate G1 | 2.0 h | done 2026-12-04: G1 **pass** ([stats](analysis/stats/ceiling_qwen4b_objects.md), [checks](analysis/checks/kaggle_ceiling_01.md)) |
 | 2 | Record activations at layers 16 and 20; leak table by square type; linear editors and MLP denoiser; gate G2 | 0.8 h | done 2026-12-04: G2 **pass** ([stats](analysis/stats/editors_qwen4b_objects.md), [checks](analysis/checks/kaggle_editors_01.md)) |
 | 3 | Train the partitioned SAE and the plain SAE; rank clutter slots; pick k, α and the layer on validation; freeze | 5.0 h | done 2026-12-05: layer 16, every clutter slot, α = −0.5; settings frozen ([stats](analysis/stats/sweep_qwen4b_objects.md), [checks](analysis/checks/kaggle_sae_01.md), [RULES section 10](RULES.md)) |
-| 4 | The test, once: 5-fold cross-fit over 425 scenes, 1,700 cluttered and 425 clean images | ~5 h | |
+| 4 | The test, once: 5-fold cross-fit over 425 scenes, 1,700 cluttered and 425 clean images | ~7.5 h | running (code written and tested; the analysis was written before the run) |
 | 5 | Analysis: primary test, outcome table, mechanism checks | none | |
 | 6 | Optional: leave-one-version-out, Qwen3-VL-8B, Gemma 4 E4B, Shapes and Hard | 2 to 10 h | |
 

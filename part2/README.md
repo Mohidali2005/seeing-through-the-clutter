@@ -18,7 +18,7 @@ Every stage that uses the GPU runs first as a 2-scene probe, then in full. Every
 | 0 | Folder, frozen rules, folds | none | done |
 | 1 | Ceiling run: clean notes at layer 16 or 20 only, untouched squares or all squares, real answers, 500 scenes; gate G1 | 2.0 h | done 2026-12-04: G1 **pass** ([stats](analysis/stats/ceiling_qwen4b_objects.md), [checks](analysis/checks/kaggle_ceiling_01.md)) |
 | 2 | Record activations at layers 16 and 20; leak table by square type; linear editors and MLP denoiser; gate G2 | 0.8 h | done 2026-12-04: G2 **pass** ([stats](analysis/stats/editors_qwen4b_objects.md), [checks](analysis/checks/kaggle_editors_01.md)) |
-| 3 | Train the partitioned SAE and the plain SAE; rank clutter slots; pick k, α and the layer on validation; freeze | ~3 h | running (code written and tested) |
+| 3 | Train the partitioned SAE and the plain SAE; rank clutter slots; pick k, α and the layer on validation; freeze | 5.0 h | done 2026-12-05: layer 16, every clutter slot, α = −0.5; settings frozen ([stats](analysis/stats/sweep_qwen4b_objects.md), [checks](analysis/checks/kaggle_sae_01.md), [RULES section 10](RULES.md)) |
 | 4 | The test, once: 5-fold cross-fit over 425 scenes, 1,700 cluttered and 425 clean images | ~5 h | |
 | 5 | Analysis: primary test, outcome table, mechanism checks | none | |
 | 6 | Optional: leave-one-version-out, Qwen3-VL-8B, Gemma 4 E4B, Shapes and Hard | 2 to 10 h | |
@@ -62,6 +62,30 @@ edit learned from training pairs can recover at this layer; the SAE's required c
 random edit (RULES section 3), and the outcome table reads it against the linear editors. No editor reached the
 quiet threshold on clean tokens, so each family's quietest setting was taken (rule 9.4). The MLP's best validation
 epoch was 46 of the 50 allowed.
+
+**Stage 3, autoencoders and the choice of k, α and layer** (trained on the 350 training scenes; chosen on the same 75
+validation scenes as stage 2). Six partitioned SAEs and two plain SAEs were trained at layer 16. Only the two settings
+with λ₁ = 3e-3 were quiet on clean tokens; rule 9.4 took the one with 256 clutter slots (lower validation leak loss).
+Its clutter block explains 44% of the leak on object squares, 24% on background squares and 48% on clutter squares.
+The clutter slots were ranked by attribution, which agrees with direct ablation of the top 16 (Spearman 0.84 at layer
+16). The sweep then switched off the top k slots, keeping the share α of each:
+
+| Edit (cluttered pictures, pooled) | Accuracy % | Minus A (points) | Share of D − A % |
+|---|---|---|---|
+| None (A) | 48.3 | 0 | 0 |
+| Oracle at layer 16 | 98.3 | +50.0 [44.7, 55.3] | 99.3 |
+| Layer 16, every clutter slot, α = 0 (the trained edit) | 56.3 | +8.0 [3.3, 12.7] | 15.9 |
+| **Layer 16, every clutter slot, α = −0.5 (chosen)** | **70.7** | **+22.3 [17.0, 27.7]** | **44.4** |
+| Layer 16, top 64 slots, α = −0.5 | 59.7 | +11.3 [7.0, 16.0] | 22.5 |
+| Layer 20, top 64 slots, α = −0.5 (best at layer 20) | 63.7 | +15.3 [11.0, 20.0] | 30.5 |
+
+The chosen edit's share of the gap by version: everything 49%, look-alikes 25%, text traps 73% (random objects has
+little to win: A is 90.7%). Clean pictures go from 98.7% to 100%. Removing the predicted leak 1.5 times (α = −0.5)
+works much better than removing it once, so the clutter block most likely under-predicts the leak; α = −0.5 is the
+end of the grid, which was not widened after the data. On these validation pictures the SAE edit sits between the
+ridge editor (+4.3) and the MLP denoiser (+35.7). These are validation numbers used to choose the settings, not the
+test: the test (stage 4) trains every editor again on each fold and edits scenes it never saw. The frozen settings
+are in [RULES.md](RULES.md) section 10.
 
 ## Folders
 

@@ -63,3 +63,17 @@ EVAL_ROWS = {
     "editors":{"cluttered":[["nothing","oracle","lin_a","lin_b","mlp","mlp_random"]],"clean":[["nothing","lin_a","lin_b","mlp"]]},
     "sweep":{"cluttered":[["nothing",f"oracle{LAYER}",f"oracle{ALT_LAYER}"]+SWEEP[:3],SWEEP[3:]],"clean":[["nothing"]+SWEEP]},
 }
+
+# the settings chosen on validation in stages 2 and 3 and frozen before the test
+# the epochs are the best validation epochs so the test trains each fold for exactly that long
+# the plain autoencoder switches off as many features as the partitioned one switches off clutter slots
+FROZEN = {
+    "layer":16,
+    "partitioned":{"name":"part256_0.003","clutter":256,"l1":3e-3,"task":SAE_TASK,"epochs":41},
+    "k":"all",
+    "alpha":-0.5,
+    "plain":{"name":"plain8192","clutter":0,"l1":0.0,"task":8192,"epochs":50,"features":256},
+    "lin_a":{"k":1},
+    "lin_b":{"rank":16,"strength":1e-1},
+    "mlp":{"epochs":46},
+}

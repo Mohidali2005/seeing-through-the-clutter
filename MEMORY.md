@@ -39,7 +39,7 @@ cluttered image is byte-identical to the clean one. That byte-identity is what m
 a square of the picture whose pixels did not change should get an identical internal representation unless clutter
 leaked into it.
 
-## 2. Status at a glance (2026-12-04)
+## 2. Status at a glance (2026-12-05)
 
 | Piece | State |
 |---|---|
@@ -49,7 +49,7 @@ leaked into it.
 | Part 1 (show the entanglement) | **done**: Qwen3-VL-4B (main), Qwen3-VL-8B and Gemma 4 E4B (replications) |
 | Part 1 report | done: `Is the Clutter Tangled In - Part 1 Report (Group 16).pdf` (8 pages, Qwen results) |
 | Gemma 4 E4B replication | done by Zoya (code in this repo since 2026-11-27, results in `results/gemma4e4b_objects_full_results.md.pdf`) |
-| Part 2 (SAE, RQ3) | **started 2026-12-03**: plan v2 approved by the team, rules frozen in `part2/RULES.md`; gates G1 and G2 passed (2026-12-04); SAE training next; code, runs and results in `part2/` (section 10.1) |
+| Part 2 (SAE, RQ3) | **started 2026-12-03**: plan v2 approved by the team, rules frozen in `part2/RULES.md`; gates G1 and G2 passed (2026-12-04); SAEs trained and settings frozen on validation (2026-12-05); the final test (stage 4) is next; code, runs and results in `part2/` (section 10.1) |
 
 ## 3. Datasets
 
@@ -361,8 +361,26 @@ tokens, so each family's quietest setting was taken (rule 9.4). Two health-check
 before any result was read, both logged in `part2/RULES.md`: an offline-edit tolerance that GPU batch rounding (about
 1% of the notes' size) could never meet was split into an exact hook check plus an input check, and when that input
 check failed on 1 of 100 pictures (3.6%, median 0.7%) it was replaced by an exact check that the oracle row equals the
-stage-1 `cut16_all` row in log-probability on all 300 pictures. Stage 3 (partitioned and plain SAEs, choice of k, α
-and layer on validation, then freezing the settings) is next.
+stage-1 `cut16_all` row in log-probability on all 300 pictures.
+
+**Stage 3 done (2026-12-05, Kaggle version 22, 5.0 GPU h, every check passes; `part2/analysis/stats/sweep_qwen4b_objects.md`).**
+Six partitioned SAEs (128 or 256 clutter slots × λ₁ 3e-4, 1e-3, 3e-3) and two plain TopK SAEs (4,096 and 8,192 slots)
+were trained at layer 16 on the 350 training scenes. Only the two λ₁ = 3e-3 settings were quiet on clean tokens; of
+these, 256 clutter slots had the lower validation leak loss (best epoch 41). Its clutter block explains 44% / 24% /
+48% of the leak on object / background / clutter squares, a clutter slot is active on 38% of clean tokens, and 44%
+of the task slots are dead. The same setting trained at layer 20 stopped after 6 epochs and is not quiet. All 256
+clutter slots fire more on cluttered tokens; the attribution ranking agrees with direct ablation of the top 16
+(Spearman 0.84 at layer 16, 0.99 at layer 20). The sweep (k = 1, 4, 16, 64, all × α = 0, 0.5, −0.5 × layers 16, 20 on
+the validation scenes) chose **layer 16, every clutter slot, α = −0.5**: 70.7% against A 48.3% (+22.3 [17.0, 27.7]
+points, 44.4% of the gap; log p +4.19 [3.41, 4.98] nats). Per version: everything +44.0 points (49% of the gap),
+look-alikes +17.3 (25%), text traps +25.3 (73%), random objects +2.7. Clean pictures 98.7% → 100%. For comparison on
+the same pictures: ridge +4.3, MLP denoiser +35.7. The edit the SAE was trained for (α = 0, every clutter slot) gives
+only +8.0; removing it 1.5 times gives +22.3, so the clutter block most likely under-predicts the leak (the L1
+penalty shrinks the codes). α = −0.5 is the end of the swept grid; the grid was not widened. The settings are frozen
+in `part2/RULES.md` section 10 and `FROZEN` in `part2/src/untangle/config.py`; three details the rules had not
+foreseen for k = all were settled in the change log before any stage 4 code (no random-slot row, since it would equal
+the SAE row; the plain SAE switches off its top 256 features; the linear editors and the MLP keep their stage 2
+settings). Stage 4 (the cross-fit test, once) is next.
 
 ### 10.2 Smaller open items
 
@@ -398,6 +416,8 @@ and layer on validation, then freezing the settings) is next.
   The course deadline is more than a month away (the exact date is still not recorded).
 - **2026-12-04:** Part 2 stage 1 (ceiling run) done on Kaggle; gate G1 passes. Stage 2 (activations, cheap editors)
   done after two probes; the MLP denoiser closes 71% of the gap on validation and gate G2 passes.
+- **2026-12-05:** Part 2 stage 3 (SAEs, slot ranking, sweep) done on Kaggle after one probe; the partitioned SAE edit
+  at layer 16 closes 44% of the gap on validation; the settings are frozen before the test.
 
 Commit history of the repo (oldest first): `fbc26a1` datasets, study reports and the study code; `a48b607` probe run
 pinned; `235b679` health report tool; `9f8933b` smoke run pinned; `d7ce899` two-GPU fix and 8B swap rows;

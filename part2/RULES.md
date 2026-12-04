@@ -151,13 +151,18 @@ stops only clear dead ends. The final test keeps the stricter rule of section 2.
 
 ## 10. Frozen settings (filled in after stage 3, before the test)
 
+Frozen on 2026-12-05, from the stage 2 run (Kaggle version 18) and the stage 3 run (Kaggle version 22), on the 75
+validation scenes only; the test has not been run. The commit that fills this table is the timestamp. The same values
+are in `FROZEN` in `src/untangle/config.py`. Choice tables: [stats/editors](analysis/stats/editors_qwen4b_objects.md),
+[stats/sweep](analysis/stats/sweep_qwen4b_objects.md).
+
 | Setting | Value |
 |---|---|
-| Edit layer | not chosen yet |
-| Partitioned SAE (clutter slots, λ₁, epochs) | not chosen yet |
-| k and α | not chosen yet |
-| Plain SAE (slots, epochs) | not chosen yet |
-| Linear editors (k; rank and ridge) and MLP epochs | not chosen yet |
+| Edit layer | 16 (rule 9.8: the sweep row `sae16_kall_a-0.5` had the highest validation accuracy) |
+| Partitioned SAE (clutter slots, λ₁, epochs) | 256 clutter slots, λ₁ = 3e-3, 41 epochs (task block 4,096 slots, TopK 32). Rule 9.4: the only quiet settings were the two with λ₁ = 3e-3, and this one had the lower validation leak loss (0.349) |
+| k and α | k = all (every one of the 256 clutter slots; all 256 fire more on cluttered tokens), α = −0.5 |
+| Plain SAE (slots, epochs) | 8,192 slots, TopK 32, 50 epochs (the most allowed); it switches off its top 256 features at α = −0.5 (change log, 2026-12-05) |
+| Linear editors (k; rank and ridge) and MLP epochs | lin_a k = 1; lin_b rank 16, ridge strength 0.1 × the mean variance; MLP 46 epochs. None was quiet, so rule 9.4's fallback chose each. They are used as in stage 2, with no α |
 
 ## 11. Reference numbers from Part 1
 
@@ -212,3 +217,15 @@ scenes it was tested on.
   runs its sweep in two batches after the plain rows, the first of 8 rows holding the oracle rows of both layers so
   rule 7's exact check applies to them; clean pictures get the sweep too (reported, not used for the choice). Rule 9.9:
   the plain SAE's feature ranking uses the training scenes, as written.
+- 2026-12-05, after the stage 3 run and before any stage 4 code or data (the sweep chose k = all, which the rules did
+  not foresee in three places): (1) rules 4 and 9.9, random clutter slots at the same k: at k = all every clutter slot
+  is switched off, so that row would equal the SAE row. It is not run, and the report says the ranking is not tested by
+  the chosen edit; the stage 3 ranking table (attribution against direct ablation) is reported instead. (2) Rule 9.9,
+  the plain SAE at the chosen k: it has no clutter block, so k = all is read as the same number of features as the
+  partitioned edit switches off, its top 256 by the training-scene ranking (refitted on each fold's 340 scenes), at
+  α = −0.5. (3) Rule 4, "the linear editors and the plain SAE at the same k and α": k and α apply to the plain SAE only;
+  lin_a, lin_b and the MLP keep the settings rule 9.4 chose for them in stage 2 and have no α. (4) Rule 7, quiet before
+  the test: the check uses the edit at the chosen α, which is 1.5 times the α = 0 edit (0.99 on validation against the
+  limit 1.36), on each fold's own limit. (5) With k = all the partitioned edit needs no ranking in the test. Recorded,
+  not changed: α = −0.5 is the end of the swept grid, so a stronger reversal might do better on validation; the grid is
+  not widened, because it was fixed before the data.

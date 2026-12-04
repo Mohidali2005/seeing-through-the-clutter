@@ -27,6 +27,8 @@ MODES = {
     # four scenes so the probe has training scenes and one validation scene
     "editorsprobe":{"scenes":"4","chunk":"1","stages":["acts","fit","evaluate"]},
     "editors":{"scenes":"0","chunk":"20","stages":["acts","fit","evaluate"]},
+    "saeprobe":{"scenes":"4","chunk":"1","stages":["acts","fitsae","choose","attrib","rank","ablate","sweep"]},
+    "sae":{"scenes":"0","chunk":"20","stages":["acts","fitsae","choose","attrib","rank","ablate","sweep"]},
 }
 
 

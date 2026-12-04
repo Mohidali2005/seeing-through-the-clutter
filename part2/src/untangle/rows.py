@@ -15,20 +15,40 @@ def run_rows(model,processor,prompt,pictures,continuation,make_hook):
         output = model.generate(**inputs,max_new_tokens=part1.MAX_NEW_TOKENS,do_sample=False)
     texts = processor.batch_decode(output[:,length:],skip_special_tokens=True)
     new_tokens = (output[:,length:]!=processor.tokenizer.pad_token_id).sum(1).tolist()
+    return {"texts":texts,"new_tokens":new_tokens,**score_rows(model,inputs,positions,continuation,make_hook)}
 
-    n = len(pictures)
+
+def with_answer(model,inputs,continuation):
+    """The inputs of a batch with the correct answer appended to every row"""
+    n = inputs["input_ids"].shape[0]
     target = torch.tensor(continuation,device=model.device)
-    inputs["input_ids"] = torch.cat([inputs["input_ids"],target[None].repeat(n,1)],1)
-    inputs["attention_mask"] = torch.cat([inputs["attention_mask"],torch.ones(n,len(continuation),dtype=inputs["attention_mask"].dtype,device=model.device)],1)
+    out = dict(inputs)
+    out["input_ids"] = torch.cat([inputs["input_ids"],target[None].repeat(n,1)],1)
+    out["attention_mask"] = torch.cat([inputs["attention_mask"],torch.ones(n,len(continuation),dtype=inputs["attention_mask"].dtype,device=model.device)],1)
     if "mm_token_type_ids" in inputs:
-        inputs["mm_token_type_ids"] = torch.cat([inputs["mm_token_type_ids"],torch.zeros(n,len(continuation),dtype=inputs["mm_token_type_ids"].dtype,device=model.device)],1)
-    with make_hook(positions),torch.no_grad():
-        # keeping only the positions that predict the answer tokens so the logits stay small
-        logits = model(**inputs,use_cache=False,logits_to_keep=len(continuation)+1).logits[:,:-1].float()
+        out["mm_token_type_ids"] = torch.cat([inputs["mm_token_type_ids"],torch.zeros(n,len(continuation),dtype=inputs["mm_token_type_ids"].dtype,device=model.device)],1)
+    return out
+
+
+def answer_logits(model,inputs,continuation):
+    """The logits at the positions that predict the answer tokens so they stay small"""
+    return model(**with_answer(model,inputs,continuation),use_cache=False,logits_to_keep=len(continuation)+1).logits[:,:-1].float()
+
+
+def answer_logprob(logits,continuation):
+    """Log probability of the whole correct answer for every row"""
     logp = torch.log_softmax(logits,-1)
-    gold = logp.gather(-1,target[None,:,None].repeat(n,1,1).to(logp.device)).squeeze(-1).sum(-1).tolist()
-    greedy_gold = (logp.argmax(-1)==target.to(logp.device)).all(-1).tolist()
-    return {"texts":texts,"new_tokens":new_tokens,"logprob":gold,"greedy_gold":greedy_gold,"logits":logits}
+    target = torch.tensor(continuation,device=logp.device)
+    return logp.gather(-1,target[None,:,None].repeat(len(logp),1,1)).squeeze(-1).sum(-1)
+
+
+def score_rows(model,inputs,positions,continuation,make_hook):
+    """Score the correct answer teacher forced for every row of a batch with the hook in place"""
+    with make_hook(positions),torch.no_grad():
+        logits = answer_logits(model,inputs,continuation)
+    target = torch.tensor(continuation,device=logits.device)
+    greedy_gold = (torch.log_softmax(logits,-1).argmax(-1)==target).all(-1).tolist()
+    return {"logprob":answer_logprob(logits,continuation).tolist(),"greedy_gold":greedy_gold,"logits":logits}
 
 
 def continuation_of(processor,row,prefill,end_id):

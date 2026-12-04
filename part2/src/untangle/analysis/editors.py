@@ -26,7 +26,7 @@ fit_folder = args.results/"editors"/args.model/args.dataset/f"layer{args.layer}"
 summary = json.loads((fit_folder/"summary.json").read_text(encoding="utf-8"))
 cluttered = wide(table[table["version"]!="clean"])
 clean = wide(table[table["version"]=="clean"])
-spec = config.EVAL_ROWS["editors"]
+spec = {kind:[name for batch in batches for name in batch] for kind,batches in config.EVAL_ROWS["editors"].items()}
 versions = list(cluttered["version"].unique())
 
 lines = [f"# Cheap editors at layer {args.layer}: {args.model} on {args.dataset}","",

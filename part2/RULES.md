@@ -198,3 +198,17 @@ scenes it was tested on.
   equals the stage-1 `cut16_all` row exactly on all 300 cluttered validation pictures, while the `cut20_all` row
   differs from it by up to 29.7 nats and the D row by up to 13.8. The oracle check now compares log-probabilities as
   well as answers, and the input gap is reported only.
+- 2026-12-04, before any autoencoder was trained (clarifications the stage 3 code needed; no autoencoder data had been
+  seen): rule 9.6: every squared term of the loss is averaged over the 2,560 dimensions, as in the stage 2 leak loss,
+  and the L1 term is the plain sum over clutter slots; the task block is ReLU after TopK; λ_inv is 0 for the first
+  10% of the most steps (50 epochs) and rises linearly to 1 over the next 10%; AuxK rebuilds the error of the clean
+  notes from the 512 strongest dead task slots, a slot being dead when it has not fired in the last 100 batches; the
+  plain SAE rebuilds every image token of the training pictures (clean and cluttered) and stops early on the
+  validation rebuild error. Rule 9.7: "fires more" means a higher mean activation on the tokens of the cluttered
+  validation pictures than on those of the clean ones; the gradient is taken in the float16 model with the loss scaled
+  by 1,024 (unscaled if that overflows), one picture per pass; the direct ablation of the top 16 is reported next to
+  the ranking (Spearman correlation) and does not change it. Rule 9.8: "all" switches off every clutter slot (the edit
+  the leak loss trains); a k above the number of candidates takes every candidate; each cluttered validation picture
+  runs its sweep in two batches after the plain rows, the first of 8 rows holding the oracle rows of both layers so
+  rule 7's exact check applies to them; clean pictures get the sweep too (reported, not used for the choice). Rule 9.9:
+  the plain SAE's feature ranking uses the training scenes, as written.

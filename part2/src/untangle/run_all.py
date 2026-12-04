@@ -16,6 +16,7 @@ from untangle.paths import ACTS_CHECK
 from untangle.paths import CEILING
 from untangle.paths import EDITORS
 from untangle.paths import EVAL
+from untangle.paths import RANK
 
 # every gpu stage of part 2 with the worker that runs it and the files it leaves
 # a single stage runs as one process and is done when its file exists
@@ -24,6 +25,13 @@ STAGES = {
     "acts":{"module":"untangle.acts","folder":ACTS_CHECK,"pattern":"chunk_*.npz"},
     "fit":{"module":"untangle.fit","folder":EDITORS,"single":f"layer{config.LAYER}/fit.csv"},
     "evaluate":{"module":"untangle.evaluate","folder":EVAL,"pattern":"editors/chunk_*.csv","args":["--rows","editors"]},
+    # the grid of autoencoders is shared by the gpus and is done when every setting has its summary
+    "fitsae":{"module":"untangle.fit_sae","folder":EDITORS,"pattern":f"layer{config.LAYER}/sae_*.json","expected":len(config.SAE_GRID)},
+    "choose":{"module":"untangle.choose","folder":EDITORS,"single":f"layer{config.LAYER}/choice.json"},
+    "attrib":{"module":"untangle.rank","folder":RANK,"pattern":"attrib/chunk_*.npz"},
+    "rank":{"module":"untangle.ranking","folder":EDITORS,"single":f"layer{config.ALT_LAYER}/rank.csv"},
+    "ablate":{"module":"untangle.rank","folder":RANK,"pattern":"ablate/chunk_*.csv","args":["--ablate"]},
+    "sweep":{"module":"untangle.evaluate","folder":EVAL,"pattern":"sweep/chunk_*.csv","args":["--rows","sweep"]},
 }
 
 parser = argparse.ArgumentParser(description="run the gpu stages of part 2 on kaggle")
@@ -73,7 +81,7 @@ for name in args.stages:
     else:
         limit = int(os.environ.get("TANGLE_SCENES","0")) or None
         size = int(os.environ.get("TANGLE_CHUNK",str(part1.CHUNK)))
-        expected = math.ceil(len(data.load_scenes(args.dataset,limit))/size)
+        expected = stage.get("expected",math.ceil(len(data.load_scenes(args.dataset,limit))/size))
         have = len(list(folder.glob(stage["pattern"])))
     step["chunks"] = f"{have}/{expected}"
     if have==expected:

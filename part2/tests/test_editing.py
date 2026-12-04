@@ -101,3 +101,22 @@ def test_saved_editors_load_back(tmp_path):
         torch.save(editor.state(),tmp_path/"e.pt")
         again = editors.load(tmp_path/"e.pt")
         assert torch.equal(again(h,None),editor(h,None)),name
+
+
+def test_rows_with_their_own_layers(processor,tiny,scene):
+    """Edit rows of one batch at different layers each copy their source up to their own layer and change it there"""
+    model,_ = tiny
+    first,pictures = scene
+    prompt = qwen.prompt_text(processor,first["rows"][0]["question"],"apple:")
+    inputs = qwen.batch_inputs(model,processor,prompt,[pictures[0]]+[pictures[2]]*3)
+    positions = qwen.image_positions(model,inputs["input_ids"])
+    plus = lambda size:(lambda notes,clean:(notes.float()+size).to(notes.dtype))
+    edit = Editing(model,positions,[None,None,(1,plus(1),3),(1,plus(2),4)],3)
+    with edit,hooks.Recorder(model,positions,4) as rec,torch.no_grad():
+        model(**inputs,logits_to_keep=1)
+    for k in range(3):
+        assert torch.equal(rec.llm[k][2],rec.llm[k][1]) and torch.equal(rec.llm[k][3],rec.llm[k][1])
+    assert torch.equal(rec.llm[3][2],rec.llm[3][1]+1)
+    assert torch.equal(rec.llm[3][3],rec.llm[3][1])
+    assert torch.equal(rec.llm[4][3],rec.llm[4][1]+2)
+    assert not torch.allclose(rec.llm[4][2],rec.llm[4][1],atol=1e-5)

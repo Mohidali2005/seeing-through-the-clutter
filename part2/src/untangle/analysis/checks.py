@@ -1,11 +1,13 @@
 import argparse
 import json
+import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from tangle import config as part1
+from tangle import records
 from tangle.analysis.common import load_swap
 from untangle import config
 from untangle.paths import ANALYSIS
@@ -105,6 +107,43 @@ for fit in sorted((args.results/"editors").glob("*/*/layer*/summary.json")):
         lines.append(f"- {family}: {chosen['setting']}, validation leak loss {chosen['val_leak_loss']:.4f}, mean edit on clean tokens {chosen['clean_edit']:.4g} ({'quiet' if chosen['quiet'] else 'not quiet: no setting was quiet so the quietest was taken'})")
     lines.append("")
 
+for layer_folder in sorted((args.results/"editors").glob("*/*/layer*")):
+    fits = sorted(layer_folder.glob("sae_*.json"))
+    if not fits:
+        continue
+    lines.append(f"## Autoencoders {layer_folder.parent.parent.name} {layer_folder.parent.name} {layer_folder.name}")
+    for fit in fits:
+        s = json.loads(fit.read_text(encoding="utf-8"))
+        # a share of the leak explained has no value for a square type with no leak
+        numbers = [v for k,v in s.items() if isinstance(v,float) and not k.startswith("leak_explained")]
+        line = f"- {s['name']}: {s['epochs']} epochs on {s['train_pairs']:,} pairs, validation score {s['val_score']:.4f}, dead task slots {s['dead_task']:.1%}"
+        if s["setting"]["clutter"]:
+            line += (f", mean edit on clean tokens {s['clean_edit']:.4g} (quiet below {s['quiet_limit']:.4g}), dead clutter slots {s['dead_clutter']:.1%}, "
+                     f"clean tokens with a clutter slot active {s['clutter_active_clean']:.1%}")
+        lines.append(line)
+        verdicts += [(f"the validation numbers of {s['name']} at {layer_folder.name} are finite",all(np.isfinite(numbers)))]
+    if (layer_folder/"choice.json").exists():
+        c = json.loads((layer_folder/"choice.json").read_text(encoding="utf-8"))
+        lines.append(f"- chosen: partitioned {c['partitioned']} ({'quiet' if c['partitioned_quiet'] else 'not quiet'}), plain {c['plain']}, candidate clutter slots per layer {c['candidates']}")
+    lines.append("")
+
+for folder in sorted((args.results/"rank").glob("*/*")):
+    parts = [np.load(f) for f in sorted((folder/"attrib").glob("chunk_*.npz"))]
+    parts = [p for p in parts if len(p["image_id"])]
+    if parts:
+        nonfinite = sum(int(p["nonfinite"].sum()) for p in parts)
+        gains = all(bool(np.isfinite(p[name]).all()) for p in parts for name in p.files if name.startswith("gain"))
+        lines += [f"## Ranking {folder.parent.name} {folder.name}",
+                  f"- attribution on {sum(len(p['image_id']) for p in parts)} pictures, gradients not finite even unscaled (must be 0): {nonfinite}"]
+        verdicts += [("every attribution gradient and gain is finite",nonfinite==0 and gains)]
+    ablate = [pd.DataFrame(records.read_csv(f)) for f in sorted((folder/"ablate").glob("chunk_*.csv")) if f.stat().st_size>0]
+    if ablate:
+        ablate = pd.concat(ablate,ignore_index=True)
+        finite = bool(np.isfinite(pd.to_numeric(ablate["logprob_gain"])).all())
+        lines += [f"- direct ablation of the top {config.RANK_CHECK} slots per layer: {len(ablate)} rows, all log probabilities finite: {finite}"]
+        verdicts += [("every direct ablation log probability is finite",finite)]
+    lines.append("")
+
 for folder in sorted(f for f in (args.results/"eval").glob("*/*/*") if f.is_dir()):
     table = load_swap(folder)
     nothing = table[table["condition"]=="nothing"]
@@ -126,17 +165,21 @@ for folder in sorted(f for f in (args.results/"eval").glob("*/*/*") if f.is_dir(
               "- every difference is a share of the size of the notes"]
     verdicts += [("nothing removed equals the plain row",gap==0 and same==1),("every answer parsed",parsed==1),
                  ("the edit inside the model is the editor's own output",hook.notna().any() and hook.max()==0)]
-    if args.ceiling is not None and "oracle" in answers:
+    oracles = [name for name in answers.columns if re.fullmatch(r"oracle\d*",name)]
+    if args.ceiling is not None and oracles:
         ceiling = load_swap(args.ceiling/"ceiling"/folder.parent.parent.name/folder.parent.name)
-        top = ceiling[ceiling["condition"]==f"cut{config.LAYER}_all"].set_index("image_id")
-        oracle = answers["oracle"].dropna()
-        agree = (oracle==top.loc[oracle.index,"answer"]).mean()
-        oracle_logprob = table[table["condition"]=="oracle"].set_index("image_id")["logprob"]
-        largest = float((oracle_logprob-top.loc[oracle_logprob.index,"logprob"]).abs().max())
-        lines += [f"- oracle answers equal the ceiling run's cut{config.LAYER}_all answers: {agree:.2%} of {len(oracle)} pictures",
-                  f"- oracle log p of the right answer against the ceiling run's cut{config.LAYER}_all: largest difference {largest} (must be 0)"]
-        verdicts += [("oracle matches the ceiling row on at least 99% of pictures",agree>=0.99),
-                     ("the hook acts at the edit layer on the image tokens: oracle log p equals the ceiling row exactly",largest==0)]
+        for name in oracles:
+            # an oracle row without a number edits the stage's layer
+            layer = int(name[len("oracle"):] or config.LAYER)
+            top = ceiling[ceiling["condition"]==f"cut{layer}_all"].set_index("image_id")
+            oracle = answers[name].dropna()
+            agree = (oracle==top.loc[oracle.index,"answer"]).mean()
+            oracle_logprob = table[table["condition"]==name].set_index("image_id")["logprob"]
+            largest = float((oracle_logprob-top.loc[oracle_logprob.index,"logprob"]).abs().max())
+            lines += [f"- {name} answers equal the ceiling run's cut{layer}_all answers: {agree:.2%} of {len(oracle)} pictures",
+                      f"- {name} log p of the right answer against the ceiling run's cut{layer}_all: largest difference {largest} (must be 0)"]
+            verdicts += [(f"{name} matches the ceiling row on at least 99% of pictures",agree>=0.99),
+                         (f"the hook acts at layer {layer} on the image tokens: {name} log p equals the ceiling row exactly",largest==0)]
     lines.append("")
 
 lines += ["## Verdict",""]+[f"- {'PASS' if ok else 'FAIL'}: {what}" for what,ok in verdicts]

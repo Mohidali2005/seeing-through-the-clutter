@@ -39,7 +39,7 @@ cluttered image is byte-identical to the clean one. That byte-identity is what m
 a square of the picture whose pixels did not change should get an identical internal representation unless clutter
 leaked into it.
 
-## 2. Status at a glance (2026-12-03)
+## 2. Status at a glance (2026-12-04)
 
 | Piece | State |
 |---|---|
@@ -49,7 +49,7 @@ leaked into it.
 | Part 1 (show the entanglement) | **done**: Qwen3-VL-4B (main), Qwen3-VL-8B and Gemma 4 E4B (replications) |
 | Part 1 report | done: `Is the Clutter Tangled In - Part 1 Report (Group 16).pdf` (8 pages, Qwen results) |
 | Gemma 4 E4B replication | done by Zoya (code in this repo since 2026-11-27, results in `results/gemma4e4b_objects_full_results.md.pdf`) |
-| Part 2 (SAE, RQ3) | **started 2026-12-03**: plan v2 approved by the team, rules frozen in `part2/RULES.md`; code, runs and results in `part2/` (section 10.1) |
+| Part 2 (SAE, RQ3) | **started 2026-12-03**: plan v2 approved by the team, rules frozen in `part2/RULES.md`; gates G1 and G2 passed (2026-12-04); SAE training next; code, runs and results in `part2/` (section 10.1) |
 
 ## 3. Datasets
 
@@ -345,8 +345,24 @@ Clean notes given at layer 16 only to all 256 image tokens (`cut16_all`) reach 9
 give 35.8% of the gap; layer 20 all tokens 62.0%, untouched only 28.0%. So a perfect per-token edit at layer 16 can
 close the whole gap, and at one layer most of it comes from the clutter squares themselves. Gate G1 passes on
 validation (+50.0 [44.7, 55.3] points). The run reproduces Part 1: plain answers equal on 100% (clean) and 99.55%
-(cluttered) of images, `cut16_U` log-prob gain 3.090 nats as in Part 1. Stage 2 (activations, cheap editors, gate G2)
-is written and tested and runs next.
+(cluttered) of images, `cut16_U` log-prob gain 3.090 nats as in Part 1.
+
+**Stage 2 done (2026-12-04, Kaggle version 18, 0.8 GPU h, every check passes; `part2/analysis/stats/editors_qwen4b_objects.md`).**
+Activations at layers 16 and 20 were recorded for all 500 scenes (one picture per pass); three cheap editors were
+fitted on the 350 training scenes (448,000 token pairs) to predict the leak from the cluttered notes alone, and put
+into the model at layer 16 on the 75 validation scenes (300 cluttered, 75 clean pictures). Pooled accuracy: A 48.3%,
+oracle (clean notes) 98.3%, ablate to the clean mean (k = 1) 41.0% (−7.3 points), reduced-rank ridge (rank 16)
+52.7% (+4.3 [1.3, 7.3]), **MLP denoiser 84.0% (+35.7 [29.7, 41.7], 70.9% of the gap)**, a random edit of the
+MLP's size 46.3% (−2.0 [−5.7, 1.7]; log p +1.31 nats). MLP share of the gap per version: everything 62.7%,
+look-alikes 69.2%, text traps 88.5% (random objects has little to win). No editor hurts clean pictures except the
+ablation (−4.0). **Gate G2 passes** (log p +5.88 [5.02, 6.74] nats), so the SAE stage goes ahead. Readings: the leak
+can be predicted from the cluttered notes alone, but not by a low-rank linear map; no editor was quiet on clean
+tokens, so each family's quietest setting was taken (rule 9.4). Two health-check changes were made on 2026-12-04
+before any result was read, both logged in `part2/RULES.md`: an offline-edit tolerance that GPU batch rounding (about
+1% of the notes' size) could never meet was split into an exact hook check plus an input check, and when that input
+check failed on 1 of 100 pictures (3.6%, median 0.7%) it was replaced by an exact check that the oracle row equals the
+stage-1 `cut16_all` row in log-probability on all 300 pictures. Stage 3 (partitioned and plain SAEs, choice of k, α
+and layer on validation, then freezing the settings) is next.
 
 ### 10.2 Smaller open items
 
@@ -380,7 +396,8 @@ is written and tested and runs next.
 - **2026-12-01:** Maryam's Part 2 plan reviewed against the Part 1 code and raw swap rows; v2 written with six fixes.
 - **2026-12-03:** v2 approved by the team; the `part2/` folder, the frozen rules and the cross-fit folds committed.
   The course deadline is more than a month away (the exact date is still not recorded).
-- **2026-12-04:** Part 2 stage 1 (ceiling run) done on Kaggle; gate G1 passes.
+- **2026-12-04:** Part 2 stage 1 (ceiling run) done on Kaggle; gate G1 passes. Stage 2 (activations, cheap editors)
+  done after two probes; the MLP denoiser closes 71% of the gap on validation and gate G2 passes.
 
 Commit history of the repo (oldest first): `fbc26a1` datasets, study reports and the study code; `a48b607` probe run
 pinned; `235b679` health report tool; `9f8933b` smoke run pinned; `d7ce899` two-GPU fix and 8B swap rows;

@@ -17,8 +17,8 @@ Every stage that uses the GPU runs first as a 2-scene probe, then in full. Every
 |---|---|---|---|
 | 0 | Folder, frozen rules, folds | none | done |
 | 1 | Ceiling run: clean notes at layer 16 or 20 only, untouched squares or all squares, real answers, 500 scenes; gate G1 | 2.0 h | done 2026-12-04: G1 **pass** ([stats](analysis/stats/ceiling_qwen4b_objects.md), [checks](analysis/checks/kaggle_ceiling_01.md)) |
-| 2 | Record activations at layers 16 and 20; leak table by square type; linear editors and MLP denoiser; gate G2 | ~1.5 h | next (code written and tested) |
-| 3 | Train the partitioned SAE and the plain SAE; rank clutter slots; pick k, α and the layer on validation; freeze | ~3.5 h | |
+| 2 | Record activations at layers 16 and 20; leak table by square type; linear editors and MLP denoiser; gate G2 | 0.8 h | done 2026-12-04: G2 **pass** ([stats](analysis/stats/editors_qwen4b_objects.md), [checks](analysis/checks/kaggle_editors_01.md)) |
+| 3 | Train the partitioned SAE and the plain SAE; rank clutter slots; pick k, α and the layer on validation; freeze | ~3.5 h | next |
 | 4 | The test, once: 5-fold cross-fit over 425 scenes, 1,700 cluttered and 425 clean images | ~5 h | |
 | 5 | Analysis: primary test, outcome table, mechanism checks | none | |
 | 6 | Optional: leave-one-version-out, Qwen3-VL-8B, Gemma 4 E4B, Shapes and Hard | 2 to 10 h | |
@@ -39,6 +39,29 @@ A perfect edit of the image tokens at layer 16 brings every version back to the 
 At a single layer, most of that comes from the clutter squares themselves; the untouched squares alone give about a
 third. By layer 20 the question has already read much of the clutter. Gate G1 (validation scenes): `cut16_all` − A
 = +50.0 [44.7, 55.3] points, log p +7.47 [6.43, 8.51] nats, so it passes.
+
+**Stage 2, cheap editors at layer 16** (fitted on the 350 training scenes, 448,000 token pairs; evaluated on the 75
+validation scenes: 300 cluttered and 75 clean pictures). Each editor sees only the cluttered notes and must predict
+and remove the leak on all 256 image tokens; none sees the clean twin at test time.
+
+| Editor (cluttered pictures, pooled) | Accuracy % | Minus A (points) | Share of D − A % |
+|---|---|---|---|
+| None (A) | 48.3 | 0 | 0 |
+| Oracle: clean notes at layer 16 | 98.3 | +50.0 [44.7, 55.3] | 99.3 |
+| Ablate to the clean mean (`lin_a`, k = 1) | 41.0 | −7.3 [−10.3, −4.3] | −14.6 |
+| Reduced-rank ridge (`lin_b`, rank 16) | 52.7 | +4.3 [1.3, 7.3] | 8.6 |
+| MLP denoiser | 84.0 | +35.7 [29.7, 41.7] | 70.9 |
+| Random edit of the MLP's size | 46.3 | −2.0 [−5.7, 1.7] | −4.0 |
+
+The MLP denoiser closes 71% of the gap: 62.7% on everything, 69.2% on look-alikes, 88.5% on text traps. It does not
+hurt clean pictures (98.7% to 100%). The linear editors barely help, so the leak is not a low-rank direction
+that a linear map can subtract. A random edit of the same size does not raise accuracy, although it raises the log
+probability a little (+1.31 [0.85, 1.78] nats). Gate G2 (MLP − A on validation): +35.7 points, log p
++5.88 [5.02, 6.74] nats, so it passes and the SAE stage goes ahead. The MLP (71%) shows how much a per-token
+edit learned from training pairs can recover at this layer; the SAE's required comparison is still the norm-matched
+random edit (RULES section 3), and the outcome table reads it against the linear editors. No editor reached the
+quiet threshold on clean tokens, so each family's quietest setting was taken (rule 9.4). The MLP's best validation
+epoch was 46 of the 50 allowed.
 
 ## Folders
 

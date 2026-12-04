@@ -71,5 +71,5 @@ def test_editor_stage_end_to_end(tiny,tmp_path):
     # the kaggle run leaves a done file next to the row folders
     records.write_json(results/"eval"/"qwen4b"/"objects"/"done.json",{"chunks":4})
     printed = run("untangle.analysis.checks",env,str(results),"--name","test")
-    assert "the editors see the notes they were fitted on" in printed and "two passes of the same clean picture are identical" in printed
+    assert "saved notes against the notes inside the batch" in printed and "two passes of the same clean picture are identical" in printed
     assert "PASS: the edit inside the model is the editor's own output" in printed

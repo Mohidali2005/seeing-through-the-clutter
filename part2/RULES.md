@@ -81,12 +81,14 @@ stops only clear dead ends. The final test keeps the stricter rule of section 2.
 
 - Every edit row with nothing switched off gives logits identical to the plain cluttered row (A), exactly.
 - In the ceiling run, A equals plain cluttered and D equals plain clean, exactly (answers and logits).
-- The oracle edit (replace h with its clean twin at layer 16) gives the answers of the stage-1 `cut16_all` row.
+- The oracle edit (replace h with its clean twin at layer 16) gives the answers of the stage-1 `cut16_all` row and
+  the same log-probability of the correct answer, exactly (both runs use batches of 8 rows; a run whose batches
+  differ in size states its tolerance here before it runs). This shows the hook acts at the edit layer on the image
+  tokens. (Changed 2026-12-04, see the change log.)
 - On 20 validation scenes, the edit made inside the hook equals the editor run outside the model on the same notes,
-  exactly, and the notes the hook edits differ from the saved activations the editors were fitted on by less than
-  3e-2 of their size (batch rounding; one decoder layer moves the notes by at least about 8%, so a wrong layer or
-  wrong token positions fails). The edit computed from the saved activations is reported next to it. (Changed
-  2026-12-04, see the change log.)
+  exactly. How far the notes the hook edits are from the saved activations the editors were fitted on (batch
+  rounding), and the edit computed from the saved activations, are reported, not judged. (Changed 2026-12-04, see the
+  change log.)
 - Activations recorded at layer 18 for the first 20 scenes give the same object and background means as Part 1's
   saved notes (one picture per pass, as Part 1 recorded them).
 - Two passes of the same clean picture give identical activations. No NaN or inf anywhere. 100% of answers parsed.
@@ -188,3 +190,11 @@ scenes it was tested on.
   check is replaced by two that separate the causes: the hook's edit equals the editor's own output on the same notes
   (exact), and the hook's notes equal the saved ones within 3e-2 of their size. The yardstick for 3e-2 is Part 1's
   saved notes: the mean background note moves by 16 to 20% from layer 6 to 8 and by at least 54% from layer 12 to 18.
+- 2026-12-04, after the stage 2 full run (only the health report was read; no editor result had been read): the
+  input check of the entry above failed on 1 of 100 validation pictures (3.6e-2; median 7e-3, 99 of 100 below 2e-2).
+  This is batch rounding: the GPU runs are deterministic (the two probes gave bit-identical numbers), and the 3e-2
+  limit had been set from the 2 probe scenes only. The check's purpose, catching a wrong layer or wrong token
+  positions, is met by a stronger check that needs no limit: the oracle row's log-probability of the correct answer
+  equals the stage-1 `cut16_all` row exactly on all 300 cluttered validation pictures, while the `cut20_all` row
+  differs from it by up to 29.7 nats and the D row by up to 13.8. The oracle check now compares log-probabilities as
+  well as answers, and the input gap is reported only.

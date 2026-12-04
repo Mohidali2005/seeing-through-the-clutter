@@ -121,19 +121,22 @@ for folder in sorted(f for f in (args.results/"eval").glob("*/*/*") if f.is_dir(
               f"- nothing answers equal the plain answers: {same:.2%}",
               f"- parsed answers: {parsed:.2%}",
               f"- edit inside the model against the editor run outside it on the same notes, {int(hook.notna().sum())} rows: largest difference {hook.max():.2e} (must be 0)",
-              f"- saved notes against the notes inside the batch: largest difference {inputs.max():.2e} (must be below {config.INPUT_GAP:.0e})",
+              f"- saved notes against the notes inside the batch: largest difference {inputs.max():.2e}, median {inputs.median():.2e} (reported)",
               f"- edit from the saved notes against the edit inside the model: largest difference {offline.max():.2e} (reported)",
               "- every difference is a share of the size of the notes"]
     verdicts += [("nothing removed equals the plain row",gap==0 and same==1),("every answer parsed",parsed==1),
-                 ("the edit inside the model is the editor's own output",hook.notna().any() and hook.max()==0),
-                 ("the editors see the notes they were fitted on",inputs.notna().any() and inputs.max()<config.INPUT_GAP)]
+                 ("the edit inside the model is the editor's own output",hook.notna().any() and hook.max()==0)]
     if args.ceiling is not None and "oracle" in answers:
         ceiling = load_swap(args.ceiling/"ceiling"/folder.parent.parent.name/folder.parent.name)
-        top = ceiling[ceiling["condition"]==f"cut{config.LAYER}_all"].set_index("image_id")["answer"]
+        top = ceiling[ceiling["condition"]==f"cut{config.LAYER}_all"].set_index("image_id")
         oracle = answers["oracle"].dropna()
-        agree = (oracle==top.loc[oracle.index]).mean()
-        lines.append(f"- oracle answers equal the ceiling run's cut{config.LAYER}_all answers: {agree:.2%} of {len(oracle)} pictures")
-        verdicts += [("oracle matches the ceiling row on at least 99% of pictures",agree>=0.99)]
+        agree = (oracle==top.loc[oracle.index,"answer"]).mean()
+        oracle_logprob = table[table["condition"]=="oracle"].set_index("image_id")["logprob"]
+        largest = float((oracle_logprob-top.loc[oracle_logprob.index,"logprob"]).abs().max())
+        lines += [f"- oracle answers equal the ceiling run's cut{config.LAYER}_all answers: {agree:.2%} of {len(oracle)} pictures",
+                  f"- oracle log p of the right answer against the ceiling run's cut{config.LAYER}_all: largest difference {largest} (must be 0)"]
+        verdicts += [("oracle matches the ceiling row on at least 99% of pictures",agree>=0.99),
+                     ("the hook acts at the edit layer on the image tokens: oracle log p equals the ceiling row exactly",largest==0)]
     lines.append("")
 
 lines += ["## Verdict",""]+[f"- {'PASS' if ok else 'FAIL'}: {what}" for what,ok in verdicts]

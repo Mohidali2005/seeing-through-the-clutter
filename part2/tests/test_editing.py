@@ -46,8 +46,8 @@ def test_edit_rows_take_the_right_notes(processor,tiny,scene):
     assert torch.allclose(logits[r["oracle"]],logits[r["cut_all"]],atol=1e-5)
     assert not torch.allclose(logits[r["shift"]],logits[1],atol=1e-5)
     # the notes kept inside the hook give back the edit when the editor runs on them offline
-    notes,edited = edit.kept[r["shift"]]
-    assert torch.equal(notes,rec.llm[layer][1]) and torch.equal(edited,shift(notes,None))
+    notes,first,edited = edit.kept[r["shift"]]
+    assert torch.equal(notes,rec.llm[layer][1]) and torch.equal(first,rec.llm[layer][0]) and torch.equal(edited,shift(notes,None))
 
 
 def synthetic_pairs(n=4000,width=32,seed=0):

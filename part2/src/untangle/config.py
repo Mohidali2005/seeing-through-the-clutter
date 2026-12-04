@@ -11,6 +11,8 @@ ALT_LAYER = int(os.environ.get("UNTANGLE_ALT_LAYER","20"))
 # activations at this layer are compared with the means saved by part 1 for the first scenes
 CHECK_LAYER = int(os.environ.get("UNTANGLE_CHECK_LAYER","18"))
 CHECK_SCENES = 20
+# the notes inside a batch may differ from the saved ones by this share from rounding while one layer moves them far more
+INPUT_GAP = 3e-2
 
 # the ceiling rows give clean notes at one of these layers only to the untouched squares or to all squares
 CEILING_LAYERS = [LAYER,ALT_LAYER]

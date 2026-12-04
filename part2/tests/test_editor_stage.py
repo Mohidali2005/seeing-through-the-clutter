@@ -56,8 +56,11 @@ def test_editor_stage_end_to_end(tiny,tmp_path):
     assert len(table)==4*8+5
     nothing = table[table["condition"]=="nothing"]
     assert (nothing["check_diff"]<1e-5).all()
+    hook = pd.to_numeric(table["hook_gap"],errors="coerce")
     offline = pd.to_numeric(table["offline_gap"],errors="coerce")
-    assert offline.notna().sum()==4*5+3 and offline.max()<1e-2
+    inputs = pd.to_numeric(table["input_gap"],errors="coerce")
+    assert hook.notna().sum()==4*5+3 and hook.max()==0
+    assert inputs.max()<1e-2 and offline.max()<1e-2
 
     printed = run("untangle.analysis.editors",env,str(results),"--layer","3")
     assert "gate g2 pass" in printed or "gate g2 fail" in printed
@@ -65,5 +68,8 @@ def test_editor_stage_end_to_end(tiny,tmp_path):
     assert set(stats["run"])>={"nothing","oracle","lin_a","lin_b","mlp","mlp_random"}
     (results/"environment.json").write_text(json.dumps({"mode":"test","commit":"0"*40,"gpus":"cpu","packages":""}),encoding="utf-8")
     records.write_json(results/"manifest.json",{"steps":[]})
+    # the kaggle run leaves a done file next to the row folders
+    records.write_json(results/"eval"/"qwen4b"/"objects"/"done.json",{"chunks":4})
     printed = run("untangle.analysis.checks",env,str(results),"--name","test")
-    assert "offline edit equals the edit inside the model" in printed and "two passes of the same clean picture are identical" in printed
+    assert "the editors see the notes they were fitted on" in printed and "two passes of the same clean picture are identical" in printed
+    assert "PASS: the edit inside the model is the editor's own output" in printed

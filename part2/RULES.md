@@ -82,8 +82,11 @@ stops only clear dead ends. The final test keeps the stricter rule of section 2.
 - Every edit row with nothing switched off gives logits identical to the plain cluttered row (A), exactly.
 - In the ceiling run, A equals plain cluttered and D equals plain clean, exactly (answers and logits).
 - The oracle edit (replace h with its clean twin at layer 16) gives the answers of the stage-1 `cut16_all` row.
-- The edit computed offline from saved activations equals the edit made inside the hook, on 20 scenes (relative
-  difference below 1e-2, which allows for batch rounding and catches a wrong 1/s scale).
+- On 20 validation scenes, the edit made inside the hook equals the editor run outside the model on the same notes,
+  exactly, and the notes the hook edits differ from the saved activations the editors were fitted on by less than
+  3e-2 of their size (batch rounding; one decoder layer moves the notes by at least about 8%, so a wrong layer or
+  wrong token positions fails). The edit computed from the saved activations is reported next to it. (Changed
+  2026-12-04, see the change log.)
 - Activations recorded at layer 18 for the first 20 scenes give the same object and background means as Part 1's
   saved notes (one picture per pass, as Part 1 recorded them).
 - Two passes of the same clean picture give identical activations. No NaN or inf anywhere. 100% of answers parsed.
@@ -176,3 +179,12 @@ scenes it was tested on.
   normalised notes; the MLP is trained with Adam at learning rate 1e-4 on batches of 4,096 pairs, its last layer
   starting at zero so it starts as no edit. Rule 9.2: the leak shares are measured on the cluttered training tokens
   (clean tokens have no leak). The 1 − cos leak of rule 8 and the leak table use the same square types as rule 9.2.
+- 2026-12-04, after the stage 2 probe (4 scenes, editors fitted on 3 scenes; only the health checks were read):
+  the rule 7 check "offline edit equals the edit inside the hook, relative difference below 1e-2" could not pass with
+  correct code. On the T4 the saved activations (one picture per pass) and the notes inside a 4 to 7 row batch differ
+  by 0.6 to 1.0% from rounding alone, and the check divided by the size of the edit, which magnifies that rounding (up
+  to 2.4% in the probe) and grows without limit for an editor that is quiet on clean tokens. A wrong 1/s scale is
+  already caught elsewhere: the fit scores every editor on validation through the same function the hook calls. The
+  check is replaced by two that separate the causes: the hook's edit equals the editor's own output on the same notes
+  (exact), and the hook's notes equal the saved ones within 3e-2 of their size. The yardstick for 3e-2 is Part 1's
+  saved notes: the mean background note moves by 16 to 20% from layer 6 to 8 and by at least 54% from layer 12 to 18.

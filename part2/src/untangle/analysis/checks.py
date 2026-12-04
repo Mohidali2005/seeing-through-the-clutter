@@ -105,7 +105,7 @@ for fit in sorted((args.results/"editors").glob("*/*/layer*/summary.json")):
         lines.append(f"- {family}: {chosen['setting']}, validation leak loss {chosen['val_leak_loss']:.4f}, mean edit on clean tokens {chosen['clean_edit']:.4g} ({'quiet' if chosen['quiet'] else 'not quiet: no setting was quiet so the quietest was taken'})")
     lines.append("")
 
-for folder in sorted((args.results/"eval").glob("*/*/*")):
+for folder in sorted(f for f in (args.results/"eval").glob("*/*/*") if f.is_dir()):
     table = load_swap(folder)
     nothing = table[table["condition"]=="nothing"]
     answers = table.pivot_table(index="image_id",columns="condition",values="answer",aggfunc="first")
@@ -113,16 +113,20 @@ for folder in sorted((args.results/"eval").glob("*/*/*")):
     gap = nothing["check_diff"].max()
     same = (answers["nothing"]==plain).mean()
     parsed = table["parsed"].mean()
+    hook = pd.to_numeric(table["hook_gap"],errors="coerce")
     offline = pd.to_numeric(table["offline_gap"],errors="coerce")
     inputs = pd.to_numeric(table["input_gap"],errors="coerce")
     lines += [f"## Evaluation {folder.name} on {folder.parent.parent.name} {folder.parent.name}: {table['image_id'].nunique()} pictures",
               f"- largest logit gap of the nothing row against its plain row (must be 0): {gap}",
               f"- nothing answers equal the plain answers: {same:.2%}",
               f"- parsed answers: {parsed:.2%}",
-              f"- offline edit against the edit inside the model, {int(offline.notna().sum())} rows: largest relative difference {offline.max():.2e} (must be below 1e-2)",
-              f"- recorded notes against the notes inside the batch: largest relative difference {inputs.max():.2e}"]
+              f"- edit inside the model against the editor run outside it on the same notes, {int(hook.notna().sum())} rows: largest difference {hook.max():.2e} (must be 0)",
+              f"- saved notes against the notes inside the batch: largest difference {inputs.max():.2e} (must be below {config.INPUT_GAP:.0e})",
+              f"- edit from the saved notes against the edit inside the model: largest difference {offline.max():.2e} (reported)",
+              "- every difference is a share of the size of the notes"]
     verdicts += [("nothing removed equals the plain row",gap==0 and same==1),("every answer parsed",parsed==1),
-                 ("offline edit equals the edit inside the model",offline.notna().any() and offline.max()<1e-2)]
+                 ("the edit inside the model is the editor's own output",hook.notna().any() and hook.max()==0),
+                 ("the editors see the notes they were fitted on",inputs.notna().any() and inputs.max()<config.INPUT_GAP)]
     if args.ceiling is not None and "oracle" in answers:
         ceiling = load_swap(args.ceiling/"ceiling"/folder.parent.parent.name/folder.parent.name)
         top = ceiling[ceiling["condition"]==f"cut{config.LAYER}_all"].set_index("image_id")["answer"]

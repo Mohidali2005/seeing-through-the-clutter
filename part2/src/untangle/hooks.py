@@ -38,11 +38,12 @@ class Editing:
                     # copying the source notes exactly so the row carries no rounding of its own before the edit
                     hidden[r,positions] = notes
                     continue
-                out = editor(notes,hidden[0,positions])
+                first = hidden[0,positions]
+                out = editor(notes,first)
                 assert out.shape==notes.shape and out.dtype==notes.dtype,"an editor must keep the shape and type of the notes"
                 hidden[r,positions] = out
                 if self.keep:
-                    self.kept[r] = (notes.clone(),out.clone())
+                    self.kept[r] = (notes.clone(),first.clone(),out.clone())
             return with_hidden(args,kwargs,hidden)
         return hook
 

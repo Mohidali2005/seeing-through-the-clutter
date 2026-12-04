@@ -77,14 +77,18 @@ if __name__=="__main__":
                 if check:
                     h = torch.from_numpy(acts[j,v]).to(model.device)
                     clean = torch.from_numpy(acts[j,0]).to(model.device)
-                    for r,(notes,edited) in hook.kept.items():
-                        if names[r]=="nothing":
-                            continue
-                        online = notes.float()-edited.float()
-                        offline = h.float()-made[names[r]](h,clean).float()
-                        gaps[names[r]] = (float((offline-online).norm()/online.norm()),float((h.float()-notes.float()).norm()/notes.float().norm()))
+                    with torch.no_grad():
+                        for r,(notes,first,edited) in hook.kept.items():
+                            if names[r]=="nothing":
+                                continue
+                            # every gap is a share of the size of the notes so a quiet editor does not inflate it
+                            size = notes.float().norm()
+                            again = made[names[r]](notes,first)
+                            online = notes.float()-edited.float()
+                            offline = h.float()-made[names[r]](h,clean).float()
+                            gaps[names[r]] = (float((again.float()-edited.float()).norm()/size),float((offline-online).norm()/size),float((h.float()-notes.float()).norm()/size))
                 for t in table:
-                    t["offline_gap"],t["input_gap"] = gaps.get(t["condition"],("",""))
+                    t["hook_gap"],t["offline_gap"],t["input_gap"] = gaps.get(t["condition"],("","",""))
                 results += table
         if results:
             records.write_csv(out,results)

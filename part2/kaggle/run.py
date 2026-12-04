@@ -10,7 +10,7 @@ from kaggle_secrets import UserSecretsClient
 
 # a probe runs one stage on two scenes and a full mode runs it on every scene
 MODE = "editorsprobe"
-COMMIT = "d82421558bdafd45488088ce86b8ab993a4fdb78"
+COMMIT = "aeee542a5b605d3c9b19d45862e8085b98ae02f2"
 REPO = "https://github.com/Mohidali2005/seeing-through-the-clutter.git"
 INSTALL = ["transformers==5.22.1"]
 CODE = Path("/tmp/code")

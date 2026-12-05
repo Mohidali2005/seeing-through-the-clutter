@@ -19,7 +19,7 @@ Every stage that uses the GPU runs first as a 2-scene probe, then in full. Every
 | 1 | Ceiling run: clean notes at layer 16 or 20 only, untouched squares or all squares, real answers, 500 scenes; gate G1 | 2.0 h | done 2026-12-04: G1 **pass** ([stats](analysis/stats/ceiling_qwen4b_objects.md), [checks](analysis/checks/kaggle_ceiling_01.md)) |
 | 2 | Record activations at layers 16 and 20; leak table by square type; linear editors and MLP denoiser; gate G2 | 0.8 h | done 2026-12-04: G2 **pass** ([stats](analysis/stats/editors_qwen4b_objects.md), [checks](analysis/checks/kaggle_editors_01.md)) |
 | 3 | Train the partitioned SAE and the plain SAE; rank clutter slots; pick k, α and the layer on validation; freeze | 5.0 h | done 2026-12-05: layer 16, every clutter slot, α = −0.5; settings frozen ([stats](analysis/stats/sweep_qwen4b_objects.md), [checks](analysis/checks/kaggle_sae_01.md), [RULES section 10](RULES.md)) |
-| 4 | The test, once: 5-fold cross-fit over 425 scenes, 1,700 cluttered and 425 clean images | ~7.5 h | running (code written and tested; the analysis was written before the run) |
+| 4 | The test, once: 5-fold cross-fit over 425 scenes, 1,700 cluttered and 425 clean images | 6.2 h | done 2026-12-05: **success**, gap closed 37.0 [33.0, 41.1]%; RQ3 yes ([stats](analysis/stats/test_qwen4b_objects.md), [checks](analysis/checks/kaggle_test_01.md)) |
 | 5 | Analysis: primary test, outcome table, mechanism checks | none | |
 | 6 | Optional: leave-one-version-out, Qwen3-VL-8B, Gemma 4 E4B, Shapes and Hard | 2 to 10 h | |
 
@@ -86,6 +86,52 @@ end of the grid, which was not widened after the data. On these validation pictu
 ridge editor (+4.3) and the MLP denoiser (+35.7). These are validation numbers used to choose the settings, not the
 test: the test (stage 4) trains every editor again on each fold and edits scenes it never saw. The frozen settings
 are in [RULES.md](RULES.md) section 10.
+
+**Stage 4, the test** (run once with the frozen settings). Five-fold cross-fit over the 425 scenes outside
+validation: each fold's editors were trained again on the other 340 scenes and edited only their own 85, so every one
+of the 1,700 cluttered and 425 clean pictures was edited by editors that never saw its scene. Every built-in check
+passed before any result was read, including the quiet check (each fold's SAE edits clean tokens by 1.02 to 1.06,
+limit 1.364) and the exact match of the oracle row with stage 1's `cut16_all` on all 1,700 pictures. The analysis
+script was written before the run.
+
+| Edit (1,700 cluttered pictures, pooled) | Accuracy % | Minus A (points) | Share of D − A % |
+|---|---|---|---|
+| None (A) | 47.4 | 0 | 0 |
+| Oracle: clean notes at layer 16 | 96.6 | +49.2 [46.6, 51.8] | 99.3 |
+| **Partitioned SAE, every clutter slot, α = −0.5** | **65.7** | **+18.4 [16.1, 20.7]** | **37.0 [33.0, 41.1]** |
+| Random edit of the SAE edit's size | 47.4 | 0.0 [−1.4, 1.5] | 0.0 |
+| SAE edit on the untouched squares only | 48.3 | +0.9 [−0.9, 2.8] | 1.9 |
+| Ablate to the clean mean (`lin_a`) | 39.6 | −7.7 [−9.2, −6.3] | −15.5 |
+| Reduced-rank ridge (`lin_b`) | 52.7 | +5.4 [3.4, 7.4] | 10.8 |
+| Plain SAE, top 256 features, α = −0.5 | 44.2 | −3.2 [−5.2, −1.2] | −6.4 |
+| MLP denoiser | 84.1 | +36.8 [34.0, 39.5] | 74.1 |
+
+- **Primary test (RULES section 2): success.** The 95% range of gap closed, 33.0% to 41.1%, is above 0.
+- **Required comparison (section 3): holds.** SAE minus the random edit is +18.4 [16.2, 20.5] points (log p +2.80
+  [2.50, 3.11] nats). The SAE also beats both linear editors (+26.1 and +13.0 points) and the plain SAE (+21.5).
+  Section 5 therefore reads: **sparse clutter slots untangle the clutter; RQ3: yes.**
+- **Clean pictures (section 4): hold.** The SAE edit moves the 425 clean pictures from 96.9% to 97.9%; the accuracy
+  drop is −0.9 [−1.9, −0.2] points, so its upper end is below 2.
+- **By version** (SAE share of the gap; MLP in brackets): text traps 81.7% (94.9%), everything 33.6% (63.0%),
+  look-alikes 15.4% (71.3%), random objects 18.8% with a range across 0 (A is already 89.4%). This is the reverse of
+  the prediction in section 4 (look-alikes most, text traps least): the clutter slots capture text well and
+  look-alikes poorly.
+- **The official 75-scene test split alone:** SAE 64.7% against A 52.0%, 26.4 [14.5, 37.1]% of the gap.
+- **Per fold:** 33.7% to 42.6% of the gap, so no single fold carries the result.
+- **The MLP denoiser does better** (+18.4 points over the SAE). The SAE recovers about half of what a dense per-token
+  editor at the same layer recovers. Its advantage is that the edit is made of named, sparse clutter slots.
+
+**Mechanism (section 8, no extra model run).** The SAE edit removes 40% of the leak on object squares, 20% on
+background squares and 33% on clutter squares (1 − cos with the clean twin; the MLP removes 56%, 39% and 51%). Almost
+all of its accuracy gain comes from the edit on the clutter squares: restricted to the untouched squares it gives +0.9
+points, 5.4 [−5.7, 15.3]% of what `cut16_U` (clean untouched notes, 35.2% of the gap) reaches. Part 1 found the
+harmful leak mostly in the background tokens, and this SAE does not remove it. Part 1's probe 2 still names the
+version from the edited change on the untouched squares 99.9% of the time (98.4% after the MLP), so the version
+information is not removed, only reduced. The clutter block is active on 36% to 39% of clean tokens in every fold.
+
+**Caveats.** α = −0.5 is the end of the stage 3 grid (the edit removes the predicted leak 1.5 times, which suggests
+the clutter block under-predicts the leak); about 40% to 48% of task slots are dead in every fold; one model (Qwen3-VL-4B)
+on one dataset (Objects).
 
 ## Folders
 

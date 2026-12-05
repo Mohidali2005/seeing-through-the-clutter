@@ -49,7 +49,7 @@ leaked into it.
 | Part 1 (show the entanglement) | **done**: Qwen3-VL-4B (main), Qwen3-VL-8B and Gemma 4 E4B (replications) |
 | Part 1 report | done: `Is the Clutter Tangled In - Part 1 Report (Group 16).pdf` (8 pages, Qwen results) |
 | Gemma 4 E4B replication | done by Zoya (code in this repo since 2026-11-27, results in `results/gemma4e4b_objects_full_results.md.pdf`) |
-| Part 2 (SAE, RQ3) | **started 2026-12-03**: plan v2 approved by the team, rules frozen in `part2/RULES.md`; gates G1 and G2 passed (2026-12-04); SAEs trained and settings frozen on validation (2026-12-05); the final test (stage 4) is next; code, runs and results in `part2/` (section 10.1) |
+| Part 2 (SAE, RQ3) | **started 2026-12-03**: plan v2 approved by the team, rules frozen in `part2/RULES.md`; gates G1 and G2 passed (2026-12-04); SAEs trained and settings frozen on validation (2026-12-05); **final test (stage 4) done 2026-12-05: success, the SAE edit closes 37.0 [33.0, 41.1]% of the gap and beats the random and linear edits (RQ3: yes)**; the write-up (stage 5) is next; code, runs and results in `part2/` (section 10.1) |
 
 ## 3. Datasets
 
@@ -380,7 +380,29 @@ penalty shrinks the codes). α = −0.5 is the end of the swept grid; the grid w
 in `part2/RULES.md` section 10 and `FROZEN` in `part2/src/untangle/config.py`; three details the rules had not
 foreseen for k = all were settled in the change log before any stage 4 code (no random-slot row, since it would equal
 the SAE row; the plain SAE switches off its top 256 features; the linear editors and the MLP keep their stage 2
-settings). Stage 4 (the cross-fit test, once) is next.
+settings).
+
+**Stage 4 done (2026-12-05, Kaggle version 26, 6.2 GPU h, every check passes; `part2/analysis/stats/test_qwen4b_objects.md`).**
+The test was run once with the frozen settings: 5 folds over the 425 scenes outside validation, each fold's editors
+trained again on the other 340 scenes, so all 1,700 cluttered and 425 clean pictures were edited by editors that never
+saw their scene. Every check passed before any result was read: each fold's SAE is quiet (clean edit 1.02 to 1.06,
+limit 1.364), the oracle row equals stage 1's `cut16_all` exactly on all 1,700 pictures, the hook is exact, plain
+answers equal Part 1 on 100% (clean) and 99.65% (cluttered) of pictures. The analysis script was written before the
+run. Pooled over the four cluttered versions: A 47.4%, oracle 96.6%, **partitioned SAE edit 65.7% (+18.4 [16.1, 20.7]
+points, gap closed 37.0 [33.0, 41.1]%) -> primary test: success.** Required comparison: SAE minus the norm-matched
+random edit +18.4 [16.2, 20.5] points (the random edit itself is 47.4%, +0.0). SAE minus ablation (`lin_a`) +26.1,
+minus ridge (`lin_b`, 52.7%) +13.0, minus the plain SAE (44.2%, −3.2 against A) +21.5; all ranges above 0. Outcome
+table (RULES section 5): **sparse clutter slots untangle the clutter; RQ3: yes.** The MLP denoiser does better
+(84.1%, 74.1% of the gap; SAE minus MLP −18.4). Clean pictures hold: 96.9% → 97.9% (drop −0.9 [−1.9, −0.2]). Share of
+the gap per version: text traps 81.7%, everything 33.6%, look-alikes 15.4%, random objects 18.8% (range across 0;
+A already 89.4%), the reverse of the prediction that look-alikes gain most and text traps least. Official 75-scene
+test split alone: 64.7% against A 52.0%, 26.4 [14.5, 37.1]%. Per fold 33.7% to 42.6%. Mechanism: the SAE edit
+removes 40% / 20% / 33% of the leak on object / background / clutter squares (MLP 56% / 39% / 51%); restricted to the
+untouched squares it gives only +0.9 points (5.4% of what `cut16_U` reaches), so its gain comes from the clutter
+squares and the background leak that Part 1 found harmful is mostly left in place; probe 2 still names the version
+from the edited change 99.9% of the time (MLP 98.4%); a clutter slot is active on 36% to 39% of clean tokens.
+Caveats: α = −0.5 is the end of the stage 3 grid; 40% to 48% of task slots are dead per fold; one model, one dataset.
+Stage 5 (the write-up) and stage 6 (optional runs) come next.
 
 ### 10.2 Smaller open items
 
@@ -417,7 +439,9 @@ settings). Stage 4 (the cross-fit test, once) is next.
 - **2026-12-04:** Part 2 stage 1 (ceiling run) done on Kaggle; gate G1 passes. Stage 2 (activations, cheap editors)
   done after two probes; the MLP denoiser closes 71% of the gap on validation and gate G2 passes.
 - **2026-12-05:** Part 2 stage 3 (SAEs, slot ranking, sweep) done on Kaggle after one probe; the partitioned SAE edit
-  at layer 16 closes 44% of the gap on validation; the settings are frozen before the test.
+  at layer 16 closes 44% of the gap on validation; the settings are frozen before the test. The final test (stage 4,
+  5-fold cross-fit, 1,700 cluttered pictures) then ran once: every check passes, the SAE edit closes 37.0 [33.0, 41.1]%
+  of the gap and beats the random, linear and plain-SAE edits, so RQ3 is answered yes.
 
 Commit history of the repo (oldest first): `fbc26a1` datasets, study reports and the study code; `a48b607` probe run
 pinned; `235b679` health report tool; `9f8933b` smoke run pinned; `d7ce899` two-GPU fix and 8B swap rows;
